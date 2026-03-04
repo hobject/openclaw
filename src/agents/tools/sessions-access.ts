@@ -32,6 +32,7 @@ export {
 export function resolveSandboxedSessionToolContext(params: {
   cfg: OpenClawConfig;
   agentSessionKey?: string;
+  agentId?: string;
   sandboxed?: boolean;
 }): {
   mainKey: string;
@@ -42,7 +43,13 @@ export function resolveSandboxedSessionToolContext(params: {
   restrictToSpawned: boolean;
 } {
   const { mainKey, alias } = resolveMainSessionAlias(params.cfg);
-  const visibility = resolveSandboxSessionToolsVisibility(params.cfg);
+  const requesterAgentId =
+    params.agentId ??
+    (() => {
+      const requesterSessionKey = normalizeOptionalString(params.agentSessionKey);
+      return requesterSessionKey ? resolveAgentIdFromSessionKey(requesterSessionKey) : undefined;
+    })();
+  const visibility = resolveSandboxSessionToolsVisibility(params.cfg, requesterAgentId);
   const requesterSessionKey = normalizeOptionalString(params.agentSessionKey);
   const requesterInternalKey = requesterSessionKey
     ? resolveInternalSessionKey({
