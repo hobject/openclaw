@@ -283,12 +283,14 @@ export function createOpenClawTools(
       sandboxed: options?.sandboxed,
       config: resolvedConfig,
       callGateway: effectiveCallGateway,
+      requesterAgentIdOverride: options?.requesterAgentIdOverride,
     }),
     createSessionsHistoryTool({
       agentSessionKey: options?.agentSessionKey,
       sandboxed: options?.sandboxed,
       config: resolvedConfig,
       callGateway: effectiveCallGateway,
+      requesterAgentIdOverride: options?.requesterAgentIdOverride,
     }),
     ...(embedded
       ? []
@@ -299,6 +301,7 @@ export function createOpenClawTools(
             sandboxed: options?.sandboxed,
             config: resolvedConfig,
             callGateway: openClawToolsDeps.callGateway,
+            requesterAgentIdOverride: options?.requesterAgentIdOverride,
           }),
           createSessionsSpawnTool({
             agentSessionKey: options?.agentSessionKey,
