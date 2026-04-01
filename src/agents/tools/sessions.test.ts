@@ -1,7 +1,8 @@
 import os from "node:os";
 import path from "node:path";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChannelMessagingAdapter } from "../../channels/plugins/types.js";
+import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { createTestRegistry } from "../../test-utils/channel-plugins.js";
 import { extractAssistantText, sanitizeTextContent } from "./sessions-helpers.js";
 
@@ -14,7 +15,7 @@ type SessionsToolTestConfig = {
   session: { scope: "per-sender"; mainKey: string };
   tools: {
     agentToAgent: { enabled: boolean };
-    sessions?: { visibility: "all" | "own" };
+    sessions?: { visibility: "all" | "own" | "self" | "tree" | "agent" };
   };
 };
 
@@ -56,12 +57,28 @@ type SessionsListResult = Awaited<
   ReturnType<ReturnType<typeof import("./sessions-list-tool.js").createSessionsListTool>["execute"]>
 >;
 
-beforeAll(async () => {
+async function loadFreshSessionsToolModulesForTest() {
+  vi.resetModules();
+  vi.doMock("../../gateway/call.js", () => ({
+    callGateway: (opts: unknown) => callGatewayMock(opts),
+  }));
+  vi.doMock("../../config/config.js", async () => {
+    const actual =
+      await vi.importActual<typeof import("../../config/config.js")>("../../config/config.js");
+    return {
+      ...actual,
+      getRuntimeConfig: () => loadConfigMock() as OpenClawConfig,
+    };
+  }));
   ({ createSessionsListTool } = await import("./sessions-list-tool.js"));
   ({ createSessionsSendTool } = await import("./sessions-send-tool.js"));
   ({ resolveAnnounceTarget } = await import("./sessions-announce-target.js"));
   ({ setActivePluginRegistry } = await import("../../plugins/runtime.js"));
-});
+}
+
+function toolConfig(): OpenClawConfig {
+  return loadConfigMock() as OpenClawConfig;
+}
 
 const installRegistry = async () => {
   setActivePluginRegistry(
@@ -141,7 +158,10 @@ const installRegistry = async () => {
 };
 
 function createMainSessionsListTool() {
-  return createSessionsListTool({ agentSessionKey: MAIN_AGENT_SESSION_KEY });
+  return createSessionsListTool({
+    agentSessionKey: MAIN_AGENT_SESSION_KEY,
+    config: toolConfig(),
+  });
 }
 
 async function executeMainSessionsList() {
@@ -152,6 +172,7 @@ function createMainSessionsSendTool() {
   return createSessionsSendTool({
     agentSessionKey: MAIN_AGENT_SESSION_KEY,
     agentChannel: MAIN_AGENT_CHANNEL,
+    config: toolConfig(),
   });
 }
 
@@ -211,7 +232,8 @@ describe("sanitizeTextContent", () => {
   });
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await loadFreshSessionsToolModulesForTest();
   loadConfigMock.mockReset();
   loadConfigMock.mockReturnValue({
     session: { scope: "per-sender", mainKey: "main" },
@@ -451,6 +473,35 @@ describe("sessions_list gating", () => {
       method: "chat.history",
       params: { sessionKey: "current", limit: 1 },
     });
+  });
+
+  it("uses requesterAgentIdOverride when enforcing cross-agent list visibility", async () => {
+    loadConfigMock.mockReturnValue({
+      session: { scope: "per-sender", mainKey: "main" },
+      tools: {
+        agentToAgent: { enabled: false },
+        sessions: { visibility: "all" },
+      },
+    });
+    callGatewayMock.mockClear();
+    callGatewayMock.mockResolvedValue({
+      path: "/tmp/sessions.json",
+      sessions: [
+        { key: "agent:main:main", kind: "direct" },
+        { key: "agent:tony:main", kind: "direct" },
+      ],
+    });
+
+    const tool = createSessionsListTool({
+      agentSessionKey: "global",
+      requesterAgentIdOverride: "tony",
+      config: toolConfig(),
+    });
+    const result = await tool.execute("call-override-list", {});
+    const details = result.details as { sessions?: Array<{ key?: string }>; count?: number };
+    const keys = (details.sessions ?? []).map((row) => row.key);
+    expect(keys).toEqual(["agent:tony:main"]);
+    expect(details.count).toBe(1);
   });
 });
 
@@ -699,6 +750,34 @@ describe("sessions_send gating", () => {
       status: "ok",
       reply: undefined,
       sessionKey: MAIN_AGENT_SESSION_KEY,
+    });
+  });
+
+  it("uses requesterAgentIdOverride when enforcing cross-agent send visibility", async () => {
+    loadConfigMock.mockReturnValue({
+      session: { scope: "per-sender", mainKey: "main" },
+      tools: {
+        agentToAgent: { enabled: false },
+        sessions: { visibility: "all" },
+      },
+    });
+    const tool = createSessionsSendTool({
+      agentSessionKey: "global",
+      agentChannel: MAIN_AGENT_CHANNEL,
+      requesterAgentIdOverride: "tony",
+      config: toolConfig(),
+    });
+
+    const result = await tool.execute("call-override-send", {
+      sessionKey: "agent:main:main",
+      message: "hi",
+      timeoutSeconds: 0,
+    });
+
+    expect(result.details).toMatchObject({
+      status: "forbidden",
+      error:
+        "Agent-to-agent messaging is disabled. Set tools.agentToAgent.enabled=true to allow cross-agent sends.",
     });
   });
 });

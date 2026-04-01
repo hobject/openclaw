@@ -200,11 +200,15 @@ function treeVisibilityMessage(action: SessionAccessAction): string {
 export function createSessionVisibilityChecker(params: {
   action: SessionAccessAction;
   requesterSessionKey: string;
+  requesterAgentId?: string;
   visibility: SessionToolsVisibility;
   a2aPolicy: AgentToAgentPolicy;
   spawnedKeys: Set<string> | null;
 }): { check: (targetSessionKey: string) => SessionAccessResult } {
-  const requesterAgentId = resolveAgentIdFromSessionKey(params.requesterSessionKey);
+  const requesterAgentId =
+    params.requesterAgentId && params.requesterAgentId.trim()
+      ? normalizeAgentId(params.requesterAgentId)
+      : resolveAgentIdFromSessionKey(params.requesterSessionKey);
   const spawnedKeys = params.spawnedKeys;
 
   const check = (targetSessionKey: string): SessionAccessResult => {
@@ -264,6 +268,7 @@ export function createSessionVisibilityChecker(params: {
 export async function createSessionVisibilityGuard(params: {
   action: SessionAccessAction;
   requesterSessionKey: string;
+  requesterAgentId?: string;
   visibility: SessionToolsVisibility;
   a2aPolicy: AgentToAgentPolicy;
 }): Promise<{
@@ -276,6 +281,7 @@ export async function createSessionVisibilityGuard(params: {
   return createSessionVisibilityChecker({
     action: params.action,
     requesterSessionKey: params.requesterSessionKey,
+    requesterAgentId: params.requesterAgentId,
     visibility: params.visibility,
     a2aPolicy: params.a2aPolicy,
     spawnedKeys,
