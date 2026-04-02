@@ -1,6 +1,11 @@
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { callGateway as defaultCallGateway } from "../gateway/call.js";
-import { normalizeAgentId, resolveAgentIdFromSessionKey } from "../routing/session-key.js";
+import {
+  buildAgentMainSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
+} from "../routing/session-key.js";
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalString,
@@ -201,6 +206,7 @@ export function createSessionVisibilityChecker(params: {
   action: SessionAccessAction;
   requesterSessionKey: string;
   requesterAgentId?: string;
+  effectiveRequesterVisibilitySessionKey?: string;
   visibility: SessionToolsVisibility;
   a2aPolicy: AgentToAgentPolicy;
   spawnedKeys: Set<string> | null;
@@ -209,6 +215,8 @@ export function createSessionVisibilityChecker(params: {
     params.requesterAgentId && params.requesterAgentId.trim()
       ? normalizeAgentId(params.requesterAgentId)
       : resolveAgentIdFromSessionKey(params.requesterSessionKey);
+  const effectiveRequesterVisibilitySessionKey =
+    params.effectiveRequesterVisibilitySessionKey ?? params.requesterSessionKey;
   const spawnedKeys = params.spawnedKeys;
 
   const check = (targetSessionKey: string): SessionAccessResult => {
@@ -239,7 +247,7 @@ export function createSessionVisibilityChecker(params: {
       return { allowed: true };
     }
 
-    if (params.visibility === "self" && targetSessionKey !== params.requesterSessionKey) {
+    if (params.visibility === "self" && targetSessionKey !== effectiveRequesterVisibilitySessionKey) {
       return {
         allowed: false,
         status: "forbidden",
@@ -249,7 +257,7 @@ export function createSessionVisibilityChecker(params: {
 
     if (
       params.visibility === "tree" &&
-      targetSessionKey !== params.requesterSessionKey &&
+      targetSessionKey !== effectiveRequesterVisibilitySessionKey &&
       !spawnedKeys?.has(targetSessionKey)
     ) {
       return {
@@ -274,14 +282,33 @@ export async function createSessionVisibilityGuard(params: {
 }): Promise<{
   check: (targetSessionKey: string) => SessionAccessResult;
 }> {
+  const requesterSessionKey = params.requesterSessionKey.trim();
+  const requesterAgentIdFromSessionKey = resolveAgentIdFromSessionKey(requesterSessionKey);
+  const requesterAgentId =
+    params.requesterAgentId && params.requesterAgentId.trim()
+      ? normalizeAgentId(params.requesterAgentId)
+      : requesterAgentIdFromSessionKey;
+  const effectiveRequesterVisibilitySessionKey =
+    requesterAgentId === requesterAgentIdFromSessionKey
+      ? requesterSessionKey
+      : (() => {
+          const parsed = parseAgentSessionKey(requesterSessionKey);
+          if (parsed) {
+            return `agent:${requesterAgentId}:${parsed.rest}`;
+          }
+          return buildAgentMainSessionKey({ agentId: requesterAgentId });
+        })();
   const spawnedKeys =
     params.visibility === "tree"
-      ? await listSpawnedSessionKeys({ requesterSessionKey: params.requesterSessionKey })
+      ? await listSpawnedSessionKeys({
+          requesterSessionKey: effectiveRequesterVisibilitySessionKey,
+        })
       : null;
   return createSessionVisibilityChecker({
     action: params.action,
-    requesterSessionKey: params.requesterSessionKey,
-    requesterAgentId: params.requesterAgentId,
+    requesterSessionKey,
+    requesterAgentId,
+    effectiveRequesterVisibilitySessionKey,
     visibility: params.visibility,
     a2aPolicy: params.a2aPolicy,
     spawnedKeys,
