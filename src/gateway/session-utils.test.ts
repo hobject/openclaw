@@ -12,7 +12,6 @@ import {
   buildGatewaySessionRow,
   capArrayByJsonBytes,
   classifySessionKey,
-  collectCombinedSessionStoreStatFingerprint,
   deriveSessionTitle,
   getSessionDefaults,
   listAgentsForGateway,
