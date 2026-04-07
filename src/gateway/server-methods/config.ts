@@ -207,7 +207,9 @@ function parseValidateConfigFromRawOrRespond(
     );
     return null;
   }
-  const validated = validateConfigObjectWithPlugins(restored.result);
+  const migrated = applyRuntimeLegacyConfigMigrations(restored.result);
+  const restoredConfig = (migrated.next ?? restored.result) as OpenClawConfig;
+  const validated = validateConfigObjectWithPlugins(restoredConfig);
   if (!validated.ok) {
     respond(
       false,
@@ -478,7 +480,7 @@ export const configHandlers: GatewayRequestHandlers = {
           ok: true,
           noop: true,
           path: resolveGatewayConfigPath(snapshot),
-          config: redactConfigObject(validated.config, schemaPatch.uiHints),
+          config: redactConfigObject(nextRuntimeConfig, schemaPatch.uiHints),
         },
         undefined,
       );
@@ -497,7 +499,7 @@ export const configHandlers: GatewayRequestHandlers = {
     const writeResult = await commitGatewayConfigWrite({
       snapshot,
       writeOptions,
-      nextConfig: validated.config,
+      nextConfig: validatedSource.config,
       context,
       disconnectSharedAuthClients,
     });
@@ -508,7 +510,7 @@ export const configHandlers: GatewayRequestHandlers = {
       mode: "config.patch",
       configPath: writeResult.path,
       changedPaths,
-      nextConfig: validated.config,
+      nextConfig: nextRuntimeConfig,
       actor,
       context,
     });
@@ -517,7 +519,7 @@ export const configHandlers: GatewayRequestHandlers = {
       {
         ok: true,
         path: writeResult.path,
-        config: redactConfigObject(validated.config, schemaPatch.uiHints),
+        config: redactConfigObject(nextRuntimeConfig, schemaPatch.uiHints),
         restart,
         sentinel: {
           path: sentinelPath,
