@@ -114,8 +114,8 @@ import {
   normalizePluginIdScope,
   serializePluginIdScope,
 } from "./plugin-scope.js";
-import { createPluginRegistry, type PluginRecord, type PluginRegistry } from "./registry.js";
 import { createEmptyPluginRegistry } from "./registry-empty.js";
+import { createPluginRegistry, type PluginRecord, type PluginRegistry } from "./registry.js";
 import { resolvePluginCacheInputs } from "./roots.js";
 import {
   getActivePluginCoreGatewayMethodNames,
@@ -1172,6 +1172,7 @@ function hasExplicitCompatibilityInputs(options: PluginLoadOptions): boolean {
     options.runtimeOptions !== undefined ||
     options.pluginSdkResolution !== undefined ||
     options.coreGatewayHandlers !== undefined ||
+    options.coreGatewayMethodNames !== undefined ||
     options.includeSetupOnlyChannelPlugins === true ||
     options.forceSetupOnlyChannelPlugins === true ||
     options.requireSetupEntryForSetupOnlyChannelPlugins === true ||
@@ -1395,16 +1396,23 @@ function getCompatibleActivePluginRegistry(
   if (loadContext.cacheKey === activeCacheKey) {
     return activeRegistry;
   }
+  const tryExactVariant = (variant: PluginLoadOptions): PluginRegistry | undefined => {
+    return resolvePluginLoadCacheContext(variant).cacheKey === activeCacheKey
+      ? activeRegistry
+      : undefined;
+  };
   const activeCoreGatewayMethodNames = getActivePluginCoreGatewayMethodNames();
   const tryCompatibleVariant = (variant: PluginLoadOptions): PluginRegistry | undefined => {
     const variantLoadContext = resolvePluginLoadCacheContext(variant);
-    if (variantLoadContext.cacheKey === activeCacheKey) {
-      return activeRegistry;
+    const exactMatch = tryExactVariant(variant);
+    if (exactMatch) {
+      return exactMatch;
     }
     if (
       variantLoadContext.runtimeSubagentMode !== "gateway-bindable" ||
       activeRuntimeSubagentMode !== "gateway-bindable" ||
       variant.coreGatewayHandlers !== undefined ||
+      variant.coreGatewayMethodNames !== undefined ||
       activeCoreGatewayMethodNames.length === 0
     ) {
       return undefined;
@@ -1431,6 +1439,19 @@ function getCompatibleActivePluginRegistry(
       activate: true,
     });
   };
+  const tryActivationExactVariant = (variant: PluginLoadOptions): PluginRegistry | undefined => {
+    const exact = tryExactVariant(variant);
+    if (exact) {
+      return exact;
+    }
+    if (resolvePluginLoadCacheContext(variant).shouldActivate) {
+      return undefined;
+    }
+    return tryExactVariant({
+      ...variant,
+      activate: true,
+    });
+  };
   const directVariant = tryActivationCompatibleVariant(options);
   if (directVariant) {
     return directVariant;
@@ -1439,7 +1460,7 @@ function getCompatibleActivePluginRegistry(
     loadContext.runtimeSubagentMode === "default" &&
     activeRuntimeSubagentMode === "gateway-bindable"
   ) {
-    return tryActivationCompatibleVariant({
+    return tryActivationExactVariant({
       ...options,
       runtimeOptions: {
         ...options.runtimeOptions,
@@ -2279,12 +2300,7 @@ export function loadOpenClawPlugins(options: PluginLoadOptions = {}): PluginRegi
       clearPluginInteractiveHandlers();
       clearDetachedTaskLifecycleRuntimeRegistration();
       clearMemoryPluginState();
-      activatePluginRegistry(
-        emptyRegistry,
-        cacheKey,
-        runtimeSubagentMode,
-        options.workspaceDir,
-      );
+      activatePluginRegistry(emptyRegistry, cacheKey, runtimeSubagentMode, options.workspaceDir);
     }
     return emptyRegistry;
   }
