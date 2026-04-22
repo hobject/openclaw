@@ -31,6 +31,23 @@ describe("classifySilentReplyConversationType", () => {
     ).toBe("group");
   });
 
+  it("classifies threaded session keys as internal even when nested under :direct:", () => {
+    // OpenClaw-internal subagent / ACP / cron-spawned threads anchor under
+    // their parent session — e.g. `agent:main:telegram:direct:435427284:thread:435427284:300118`.
+    // These intentionally stay silent and must not be rewritten with one of
+    // SILENT_REPLY_REWRITE_TEXTS as if they were a normal direct conversation.
+    expect(
+      classifySilentReplyConversationType({
+        sessionKey: "agent:main:telegram:direct:435427284:thread:435427284:300118",
+      }),
+    ).toBe("internal");
+    expect(
+      classifySilentReplyConversationType({
+        sessionKey: "agent:main:cron:job-id:run:run-id:thread:dreaming-narrative-light",
+      }),
+    ).toBe("internal");
+  });
+
   it("treats webchat as direct by default and unknown surfaces as internal", () => {
     expect(classifySilentReplyConversationType({ surface: "webchat" })).toBe("direct");
     expect(classifySilentReplyConversationType({ surface: "subagent" })).toBe("internal");
