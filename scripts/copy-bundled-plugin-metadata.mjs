@@ -15,12 +15,26 @@ const GENERATED_BUNDLED_CHANNEL_CONFIG_METADATA_PATH =
   "src/config/bundled-channel-config-metadata.generated.ts";
 const TRANSIENT_COPY_ERROR_CODES = new Set(["EEXIST", "ENOENT", "ENOTEMPTY", "EBUSY"]);
 const COPY_RETRY_DELAYS_MS = [10, 25, 50];
+const skipPackageRewriteEnvVar = "OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS";
 
 function shouldCopyBundledPluginMetadata(id, env) {
   if (!NON_PACKAGED_BUNDLED_PLUGIN_DIRS.has(id)) {
     return true;
   }
   return env.OPENCLAW_BUILD_PRIVATE_QA === "1";
+}
+
+function resolveSkippedPackageRewritePluginIds(env) {
+  const raw = env[skipPackageRewriteEnvVar];
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return new Set();
+  }
+  return new Set(
+    raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean),
+  );
 }
 
 export function rewritePackageExtensions(entries) {
@@ -300,6 +314,121 @@ function mergeGeneratedChannelConfigs(manifest, generatedChannelConfigs) {
   };
 }
 
+function listDeclaredPluginSkillOutputPaths(params) {
+  const skills = Array.isArray(params.manifest.skills) ? params.manifest.skills : [];
+  const outputPaths = [];
+  for (const raw of skills) {
+    if (typeof raw !== "string" || raw.trim().length === 0) {
+      continue;
+    }
+    const sourcePath = resolveDeclaredSkillSourcePath({
+      rawPath: raw,
+      pluginDir: params.pluginDir,
+      repoRoot: params.repoRoot,
+    });
+    if (!fs.existsSync(sourcePath)) {
+      continue;
+    }
+    const target = resolveBundledSkillTarget(raw);
+    const targetPath = ensurePathInsideRoot(params.distPluginDir, target.outputPath);
+    const shouldExcludeNestedNodeModules = /^node_modules(?:\/|$)/u.test(
+      normalizeManifestRelativePath(raw),
+    );
+    const queue = [{ sourcePath, targetPath }];
+    while (queue.length > 0) {
+      const current = queue.pop();
+      if (!current) {
+        continue;
+      }
+      outputPaths.push(path.relative(params.repoRoot, current.targetPath).replaceAll("\\", "/"));
+      let stat;
+      try {
+        stat = fs.statSync(current.sourcePath);
+      } catch {
+        continue;
+      }
+      if (!stat.isDirectory()) {
+        continue;
+      }
+      for (const entry of fs.readdirSync(current.sourcePath, { withFileTypes: true })) {
+        const candidateSourcePath = path.join(current.sourcePath, entry.name);
+        const relativeCandidate = path
+          .relative(sourcePath, candidateSourcePath)
+          .replaceAll("\\", "/");
+        if (
+          shouldExcludeNestedNodeModules &&
+          relativeCandidate !== "" &&
+          relativeCandidate.split("/").includes("node_modules")
+        ) {
+          continue;
+        }
+        queue.push({
+          sourcePath: candidateSourcePath,
+          targetPath: path.join(current.targetPath, entry.name),
+        });
+      }
+    }
+  }
+  return outputPaths.toSorted((left, right) => left.localeCompare(right));
+}
+
+export function listBundledPluginSkillOutputPaths(params = {}) {
+  const repoRoot = params.cwd ?? params.repoRoot ?? process.cwd();
+  const env = params.env ?? process.env;
+  const pluginIdFilter = params.pluginIds ? new Set(params.pluginIds) : null;
+  const extensionsRoot = path.join(repoRoot, "extensions");
+  const distExtensionsRoot = path.join(repoRoot, "dist", "extensions");
+  if (!fs.existsSync(extensionsRoot)) {
+    return [];
+  }
+
+  const outputPaths = new Set();
+  for (const dirent of fs.readdirSync(extensionsRoot, { withFileTypes: true })) {
+    if (!dirent.isDirectory()) {
+      continue;
+    }
+    if (pluginIdFilter && !pluginIdFilter.has(dirent.name)) {
+      continue;
+    }
+    const pluginDir = path.join(extensionsRoot, dirent.name);
+    const manifestPath = path.join(pluginDir, "openclaw.plugin.json");
+    const packageJsonPath = path.join(pluginDir, "package.json");
+    let packageJson;
+    if (fs.existsSync(packageJsonPath)) {
+      try {
+        packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8"));
+      } catch {
+        packageJson = undefined;
+      }
+    }
+    if (!shouldCopyBundledPluginMetadata(dirent.name, env)) {
+      continue;
+    }
+    if (!shouldBuildBundledCluster(dirent.name, env, { packageJson })) {
+      continue;
+    }
+    if (!fs.existsSync(manifestPath)) {
+      continue;
+    }
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    } catch {
+      continue;
+    }
+    const distPluginDir = path.join(distExtensionsRoot, dirent.name);
+    for (const outputPath of listDeclaredPluginSkillOutputPaths({
+      manifest,
+      pluginDir,
+      distPluginDir,
+      repoRoot,
+    })) {
+      outputPaths.add(outputPath);
+    }
+  }
+  return [...outputPaths].toSorted((left, right) => left.localeCompare(right));
+}
+
 /**
  * @param {{
  *   cwd?: string;
@@ -310,6 +439,7 @@ function mergeGeneratedChannelConfigs(manifest, generatedChannelConfigs) {
 export function copyBundledPluginMetadata(params = {}) {
   const repoRoot = params.cwd ?? params.repoRoot ?? process.cwd();
   const env = params.env ?? process.env;
+  const skippedPackageRewritePluginIds = resolveSkippedPackageRewritePluginIds(env);
   const extensionsRoot = path.join(repoRoot, "extensions");
   const distExtensionsRoot = path.join(repoRoot, "dist", "extensions");
   if (!fs.existsSync(extensionsRoot)) {
@@ -380,8 +510,16 @@ export function copyBundledPluginMetadata(params = {}) {
       removeFileIfExists(distManifestPath);
     }
 
+    const shouldPreserveFrozenPackageJson =
+      skippedPackageRewritePluginIds.has(dirent.name) && fs.existsSync(distPackageJsonPath);
+
     if (!fs.existsSync(packageJsonPath)) {
-      removeFileIfExists(distPackageJsonPath);
+      if (!shouldPreserveFrozenPackageJson) {
+        removeFileIfExists(distPackageJsonPath);
+      }
+      continue;
+    }
+    if (shouldPreserveFrozenPackageJson) {
       continue;
     }
     if (packageJson.openclaw && "extensions" in packageJson.openclaw) {

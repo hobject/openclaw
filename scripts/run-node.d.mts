@@ -18,6 +18,7 @@ export function resolveRuntimePostBuildRequirement(deps: {
   env: NodeJS.ProcessEnv;
   fs: unknown;
   spawnSync: unknown;
+  distRoot?: string;
   buildStampPath: string;
   runtimePostBuildStampPath: string;
 }): { shouldSync: boolean; reason: string };

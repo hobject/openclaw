@@ -155,6 +155,102 @@ function writeJsonAtomically(targetPath, value) {
   }
 }
 
+function lstatMtime(filePath) {
+  try {
+    return fs.lstatSync(filePath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+function createRuntimeDependencyTreeState(nodeModulesDir) {
+  if (!fs.existsSync(nodeModulesDir)) {
+    return null;
+  }
+  let entryCount = 0;
+  let latestMtimeMs = lstatMtime(nodeModulesDir) ?? 0;
+  const visit = (currentPath) => {
+    let dirEntries = [];
+    try {
+      dirEntries = fs.readdirSync(currentPath, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of dirEntries) {
+      const entryPath = path.join(currentPath, entry.name);
+      entryCount += 1;
+      const entryMtimeMs = lstatMtime(entryPath);
+      if (entryMtimeMs != null && entryMtimeMs > latestMtimeMs) {
+        latestMtimeMs = entryMtimeMs;
+      }
+      if (entry.isDirectory()) {
+        visit(entryPath);
+      }
+    }
+  };
+  visit(nodeModulesDir);
+  return {
+    entryCount,
+    latestMtimeMs,
+  };
+}
+
+function createRuntimeDependencyTreeFingerprint(nodeModulesDir) {
+  if (!fs.existsSync(nodeModulesDir)) {
+    return null;
+  }
+  const hash = createHash("sha256");
+  const visit = (currentPath, relativePath = "") => {
+    let dirEntries = [];
+    try {
+      dirEntries = fs
+        .readdirSync(currentPath, { withFileTypes: true })
+        .toSorted((left, right) => left.name.localeCompare(right.name));
+    } catch {
+      return;
+    }
+    for (const entry of dirEntries) {
+      const entryPath = path.join(currentPath, entry.name);
+      const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        hash.update(`d:${entryRelativePath}\n`);
+        visit(entryPath, entryRelativePath);
+        continue;
+      }
+      if (entry.isSymbolicLink()) {
+        hash.update(`l:${entryRelativePath}:${fs.readlinkSync(entryPath)}\n`);
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      hash.update(`f:${entryRelativePath}\n`);
+      hash.update(fs.readFileSync(entryPath));
+      hash.update("\n");
+    }
+  };
+  visit(nodeModulesDir);
+  return hash.digest("hex");
+}
+
+function buildRuntimeDepsStamp(params) {
+  const treeState = params.stagedNodeModules
+    ? createRuntimeDependencyTreeState(params.nodeModulesDir)
+    : null;
+  return {
+    fingerprint: params.fingerprint,
+    generatedAt: new Date().toISOString(),
+    stagedNodeModules: params.stagedNodeModules,
+    ...(params.stagedNodeModules
+      ? {
+          nodeModulesTreeFingerprint: createRuntimeDependencyTreeFingerprint(params.nodeModulesDir),
+          nodeModulesTreeEntryCount: treeState?.entryCount ?? null,
+          nodeModulesTreeLatestMtimeMs: treeState?.latestMtimeMs ?? null,
+        }
+      : {}),
+  };
+}
+
 function dependencyPathSegments(depName) {
   if (typeof depName !== "string" || depName.length === 0) {
     return null;
@@ -737,6 +833,92 @@ function shouldStageRuntimeDeps(packageJson) {
   return packageJson.openclaw?.bundle?.stageRuntimeDependencies === true;
 }
 
+export function listBundledPluginRuntimeDependencyOutputs(params = {}) {
+  const repoRoot = params.cwd ?? params.repoRoot ?? process.cwd();
+  const pluginIdFilter = params.pluginIds ? new Set(params.pluginIds) : null;
+  const outputs = [];
+  for (const pluginDir of listBundledPluginRuntimeDirs(repoRoot)) {
+    const pluginId = path.basename(pluginDir);
+    if (pluginIdFilter && !pluginIdFilter.has(pluginId)) {
+      continue;
+    }
+    let packageJson;
+    try {
+      packageJson = readJson(path.join(pluginDir, "package.json"));
+    } catch {
+      continue;
+    }
+    if (!hasRuntimeDeps(packageJson) || !shouldStageRuntimeDeps(packageJson)) {
+      continue;
+    }
+    const nodeModulesDir = path.join(pluginDir, "node_modules");
+    const stampPath = resolveRuntimeDepsStampPath(repoRoot, pluginId);
+    const stamp = readRuntimeDepsStamp(stampPath);
+    if (stamp?.stagedNodeModules !== false) {
+      outputs.push(path.relative(repoRoot, nodeModulesDir).replaceAll("\\", "/"));
+    }
+    outputs.push(path.relative(repoRoot, stampPath).replaceAll("\\", "/"));
+  }
+  return outputs.toSorted((left, right) => left.localeCompare(right));
+}
+
+export function hasBundledPluginRuntimeDependencyTreeMismatch(params = {}) {
+  const repoRoot = params.cwd ?? params.repoRoot ?? process.cwd();
+  const pluginIdFilter = params.pluginIds ? new Set(params.pluginIds) : null;
+  const comparisonMode = params.mode === "fast" ? "fast" : "full";
+  for (const pluginDir of listBundledPluginRuntimeDirs(repoRoot)) {
+    const pluginId = path.basename(pluginDir);
+    if (pluginIdFilter && !pluginIdFilter.has(pluginId)) {
+      continue;
+    }
+    let packageJson;
+    try {
+      packageJson = readJson(path.join(pluginDir, "package.json"));
+    } catch {
+      continue;
+    }
+    if (!hasRuntimeDeps(packageJson) || !shouldStageRuntimeDeps(packageJson)) {
+      continue;
+    }
+    const nodeModulesDir = path.join(pluginDir, "node_modules");
+    const stamp = readRuntimeDepsStamp(resolveRuntimeDepsStampPath(repoRoot, pluginId));
+    if (stamp?.stagedNodeModules === false) {
+      if (fs.existsSync(nodeModulesDir)) {
+        return true;
+      }
+      continue;
+    }
+    if (stamp == null || stamp.stagedNodeModules !== true) {
+      return true;
+    }
+    if (!fs.existsSync(nodeModulesDir)) {
+      continue;
+    }
+    if (typeof stamp.nodeModulesTreeFingerprint !== "string") {
+      return true;
+    }
+    const nodeModulesTreeState = createRuntimeDependencyTreeState(nodeModulesDir);
+    if (
+      nodeModulesTreeState == null ||
+      typeof stamp.nodeModulesTreeEntryCount !== "number" ||
+      typeof stamp.nodeModulesTreeLatestMtimeMs !== "number" ||
+      nodeModulesTreeState.entryCount !== stamp.nodeModulesTreeEntryCount ||
+      nodeModulesTreeState.latestMtimeMs !== stamp.nodeModulesTreeLatestMtimeMs
+    ) {
+      return true;
+    }
+    if (comparisonMode === "fast") {
+      continue;
+    }
+    if (
+      createRuntimeDependencyTreeFingerprint(nodeModulesDir) !== stamp.nodeModulesTreeFingerprint
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function sanitizeBundledManifestForRuntimeInstall(pluginDir) {
   const manifestPath = path.join(pluginDir, "package.json");
   const packageJson = readJson(manifestPath);
@@ -1045,7 +1227,6 @@ function removeStaleRuntimeDepsTempDirs(pluginDir) {
 function stageInstalledRootRuntimeDeps(params) {
   const {
     directDependencyPackageRoot = null,
-    cheapFingerprint,
     fingerprint,
     packageJson,
     pluginDir,
@@ -1086,11 +1267,10 @@ function stageInstalledRootRuntimeDeps(params) {
   if (rootsToCopy.length === 0) {
     assertPathIsNotSymlink(nodeModulesDir, "remove runtime deps");
     removePathIfExists(nodeModulesDir);
-    writeJsonAtomically(stampPath, {
-      cheapFingerprint,
-      fingerprint,
-      generatedAt: new Date().toISOString(),
-    });
+    writeJsonAtomically(
+      stampPath,
+      buildRuntimeDepsStamp({ fingerprint, nodeModulesDir, stagedNodeModules: false }),
+    );
     return true;
   }
   const allowedRealRoots = rootsToCopy.map((record) => record.realRoot);
@@ -1126,11 +1306,10 @@ function stageInstalledRootRuntimeDeps(params) {
     pruneStagedRuntimeDependencyCargo(stagedNodeModulesDir, pruneConfig);
 
     replaceDirAtomically(nodeModulesDir, stagedNodeModulesDir);
-    writeJsonAtomically(stampPath, {
-      cheapFingerprint,
-      fingerprint,
-      generatedAt: new Date().toISOString(),
-    });
+    writeJsonAtomically(
+      stampPath,
+      buildRuntimeDepsStamp({ fingerprint, nodeModulesDir, stagedNodeModules: true }),
+    );
     return true;
   } finally {
     removeOwnedTempPathBestEffort(path.dirname(stagedNodeModulesDir));
@@ -1177,7 +1356,6 @@ function createRootRuntimeStagingError(params) {
 function installPluginRuntimeDeps(params) {
   const {
     directDependencyPackageRoot = null,
-    cheapFingerprint,
     fingerprint,
     packageJson,
     pluginDir,
@@ -1219,11 +1397,14 @@ function installPluginRuntimeDeps(params) {
       assertPathIsNotSymlink(nodeModulesDir, "remove runtime deps");
       removePathIfExists(nodeModulesDir);
     }
-    writeJsonAtomically(stampPath, {
-      cheapFingerprint,
-      fingerprint,
-      generatedAt: new Date().toISOString(),
-    });
+    writeJsonAtomically(
+      stampPath,
+      buildRuntimeDepsStamp({
+        fingerprint,
+        nodeModulesDir,
+        stagedNodeModules: fs.existsSync(nodeModulesDir),
+      }),
+    );
   } finally {
     removeOwnedTempPathBestEffort(tempInstallDir);
   }
@@ -1252,9 +1433,6 @@ export function stageBundledPluginRuntimeDeps(params = {}) {
       removePathIfExists(stampPath);
       continue;
     }
-    const cheapFingerprint = createRuntimeDepsCheapFingerprint(packageJson, pruneConfig, {
-      repoRoot,
-    });
     const stamp = readRuntimeDepsStamp(stampPath);
     const rootInstalledRuntimeFingerprint = resolveInstalledRuntimeClosureFingerprint({
       directDependencyPackageRoot,
@@ -1265,14 +1443,31 @@ export function stageBundledPluginRuntimeDeps(params = {}) {
       repoRoot,
       rootInstalledRuntimeFingerprint,
     });
-    if (fs.existsSync(nodeModulesDir) && stamp?.fingerprint === fingerprint) {
-      continue;
+    if (stamp?.fingerprint === fingerprint) {
+      const hasNodeModulesDir = fs.existsSync(nodeModulesDir);
+      if (stamp.stagedNodeModules === false && !hasNodeModulesDir) {
+        continue;
+      }
+      const nodeModulesTreeState = hasNodeModulesDir
+        ? createRuntimeDependencyTreeState(nodeModulesDir)
+        : null;
+      if (
+        hasNodeModulesDir &&
+        nodeModulesTreeState != null &&
+        typeof stamp.nodeModulesTreeEntryCount === "number" &&
+        typeof stamp.nodeModulesTreeLatestMtimeMs === "number" &&
+        nodeModulesTreeState.entryCount === stamp.nodeModulesTreeEntryCount &&
+        nodeModulesTreeState.latestMtimeMs === stamp.nodeModulesTreeLatestMtimeMs &&
+        typeof stamp.nodeModulesTreeFingerprint === "string" &&
+        createRuntimeDependencyTreeFingerprint(nodeModulesDir) === stamp.nodeModulesTreeFingerprint
+      ) {
+        continue;
+      }
     }
     if (
       stageInstalledRootRuntimeDeps({
         directDependencyPackageRoot,
         fingerprint,
-        cheapFingerprint,
         packageJson,
         pluginDir,
         pruneConfig,
@@ -1289,7 +1484,6 @@ export function stageBundledPluginRuntimeDeps(params = {}) {
         installParams: {
           directDependencyPackageRoot,
           fingerprint,
-          cheapFingerprint,
           packageJson,
           pluginDir,
           pluginId,
