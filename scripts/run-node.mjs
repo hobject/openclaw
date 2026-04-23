@@ -385,22 +385,21 @@ const hasOnlyDirtyBundledPluginMetadataChanges = (deps) => {
   return dirtyPaths.every((repoPath) => isDirtyBundledPluginMetadataPath(repoPath));
 };
 
-const listDirtyBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs = (deps) => {
-  const dirtyPaths = listDirtyRuntimePostBuildPaths(deps);
-  if (dirtyPaths === null || dirtyPaths.length === 0) {
-    return [];
-  }
-  const pluginIds = new Set();
-  for (const repoPath of dirtyPaths) {
-    if (!isDirtyBundledPluginPackageEntryChangeWithoutBuiltOutputs(repoPath, deps)) {
-      continue;
-    }
-    const [, pluginId] = repoPath.split("/");
-    if (pluginId) {
-      pluginIds.add(pluginId);
-    }
-  }
-  return [...pluginIds].toSorted((left, right) => left.localeCompare(right));
+const listBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs = (deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  return collectBundledPluginBuildEntries({ cwd: deps.cwd, env: deps.env })
+    .filter(
+      ({ hasPackageJson, id }) =>
+        hasPackageJson && shouldRequireBundledPluginRuntimeOutput(id, deps.env),
+    )
+    .filter(({ id, sourceEntries }) =>
+      sourceEntries.some(
+        (sourceEntry) =>
+          !deps.fs.existsSync(resolveBuiltBundledPluginRuntimeEntryPath(distRoot, id, sourceEntry)),
+      ),
+    )
+    .map(({ id }) => id)
+    .toSorted((left, right) => left.localeCompare(right));
 };
 
 const shouldSkipWatchModeRuntimePostBuild = (deps, requirement) =>
@@ -413,7 +412,7 @@ const shouldSkipWatchModeRuntimePostBuild = (deps, requirement) =>
 const createRuntimePostBuildEnv = (deps) => {
   const blockedPluginIds =
     deps.env.OPENCLAW_WATCH_MODE === "1"
-      ? listDirtyBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs(deps)
+      ? listBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs(deps)
       : [];
   return {
     ...deps.env,

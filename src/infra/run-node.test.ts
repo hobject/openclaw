@@ -1385,6 +1385,81 @@ describe("run-node script", () => {
     });
   });
 
+  it("preserves package rewrite skips in watch mode when git status is unavailable", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./new-entry.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [bundledPluginFile("demo", "new-entry.ts")]: "export default 1;\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_PLUGIN_SDK_ROOT_ALIAS),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          bundledPluginFile("demo", "new-entry.ts"),
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn(async () => {
+        await writeProjectFiles(tmp, {
+          ...createCurrentRuntimePostBuildFiles(),
+        });
+      });
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cwd: tmp,
+          env: expect.objectContaining({
+            OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS: "demo",
+          }),
+        }),
+      );
+    });
+  });
+
   it("rebuilds in watch mode when other dirty runtime inputs accompany an unbuilt package entry", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       const diffsPackageJson =
