@@ -1674,6 +1674,93 @@ describe("run-node script", () => {
     });
   });
 
+  it("serializes watch-mode runtime postbuild restaging across concurrent launchers", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+        ],
+      });
+
+      let activePostbuilds = 0;
+      let maxActivePostbuilds = 0;
+      const runRuntimePostBuild = vi.fn(async () => {
+        activePostbuilds += 1;
+        maxActivePostbuilds = Math.max(maxActivePostbuilds, activePostbuilds);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await writeProjectFiles(tmp, createCurrentRuntimePostBuildFiles());
+        activePostbuilds -= 1;
+      });
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: "",
+      });
+
+      await expect(
+        Promise.all([
+          runStatusCommand({
+            tmp,
+            spawn,
+            spawnSync,
+            env: {
+              OPENCLAW_WATCH_MODE: "1",
+              OPENCLAW_RUN_NODE_BUILD_LOCK_POLL_MS: "1",
+            },
+            runRuntimePostBuild,
+          }),
+          runStatusCommand({
+            tmp,
+            spawn,
+            spawnSync,
+            env: {
+              OPENCLAW_WATCH_MODE: "1",
+              OPENCLAW_RUN_NODE_BUILD_LOCK_POLL_MS: "1",
+            },
+            runRuntimePostBuild,
+          }),
+        ]),
+      ).resolves.toEqual([0, 0]);
+
+      expect(spawnCalls).toEqual([statusCommandSpawn(), statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledTimes(1);
+      expect(maxActivePostbuilds).toBe(1);
+      expect(fsSync.existsSync(path.join(tmp, ".artifacts", "run-node-build.lock"))).toBe(false);
+    });
+  });
+
   it("returns the build exit code when the compiler step fails", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       const spawn = (cmd: string, args: string[] = []) => {
