@@ -214,6 +214,13 @@ describe("createChildAdapter", () => {
       input: "test input",
     });
     expect(adapter).toBeDefined();
+    expect(adapter.stdin).toBeDefined();
+    await new Promise<void>((resolve) => {
+      adapter.stdin!.write("x", (err) => {
+        expect(err).toBeInstanceOf(Error);
+        resolve();
+      });
+    });
   });
 
   it("disables detached mode in service-managed runtime", async () => {
