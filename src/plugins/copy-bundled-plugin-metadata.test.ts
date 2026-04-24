@@ -215,6 +215,27 @@ describe("copyBundledPluginMetadata", () => {
     });
   });
 
+  it("rewrites package metadata when the frozen dist package file is missing", () => {
+    const repoRoot = makeRepoRoot("openclaw-bundled-plugin-watch-package-recover-");
+    createPlugin(repoRoot, {
+      id: "demo",
+      packageName: "@openclaw/demo",
+      packageOpenClaw: { extensions: ["./new-entry.ts"], setupEntry: "./setup-entry.ts" },
+    });
+
+    copyBundledPluginMetadataWithEnv({
+      repoRoot,
+      env: {
+        OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS: "demo",
+      } as NodeJS.ProcessEnv,
+    });
+
+    expect(readBundledPackageJson(repoRoot, "demo").openclaw).toEqual({
+      extensions: ["./new-entry.js"],
+      setupEntry: "./setup-entry.js",
+    });
+  });
+
   it("relocates node_modules-backed skill paths into bundled-skills and rewrites the manifest", () => {
     const repoRoot = makeRepoRoot("openclaw-bundled-plugin-node-modules-");
     const pluginDir = createTlonSkillPlugin(repoRoot);
