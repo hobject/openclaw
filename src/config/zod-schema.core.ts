@@ -397,9 +397,35 @@ export const ModelsConfigSchema = z
   .strict()
   .optional();
 
+export const MentionPatternsModeSchema = z.union([z.literal("allow"), z.literal("deny")]);
+
+export const ProviderMentionPatternsModeSchema = z.union([
+  z.literal("inherit"),
+  z.literal("allow"),
+  z.literal("deny"),
+]);
+
+export const MentionPatternsPolicySchema = z
+  .object({
+    mode: ProviderMentionPatternsModeSchema.optional(),
+    allowIn: z.array(z.string()).optional(),
+    denyIn: z.array(z.string()).optional(),
+  })
+  .strict();
+
+export const AgentGroupChatSchema = z
+  .object({
+    mentionPatterns: z.array(z.string()).optional(),
+    mentionPatternsMode: MentionPatternsModeSchema.optional(),
+    historyLimit: z.number().int().positive().optional(),
+  })
+  .strict()
+  .optional();
+
 export const GroupChatSchema = z
   .object({
     mentionPatterns: z.array(z.string()).optional(),
+    mentionPatternsMode: MentionPatternsModeSchema.optional(),
     historyLimit: z.number().int().positive().optional(),
     visibleReplies: z.enum(["automatic", "message_tool"]).optional(),
   })
