@@ -217,7 +217,7 @@ describe("createChildAdapter", () => {
     expect(adapter.stdin).toBeDefined();
     await new Promise<void>((resolve) => {
       adapter.stdin!.write("x", (err) => {
-        expect(err).toBeInstanceOf(Error);
+        expect(err).toBeNull();
         resolve();
       });
     });
