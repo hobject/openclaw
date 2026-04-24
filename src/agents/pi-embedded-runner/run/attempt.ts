@@ -30,6 +30,7 @@ import {
   resolveProviderTextTransforms,
   transformProviderSystemPrompt,
 } from "../../../plugins/provider-runtime.js";
+import { getActivePluginRegistry } from "../../../plugins/runtime.js";
 import { getPluginToolMeta } from "../../../plugins/tools.js";
 import { isAcpSessionKey, isSubagentSessionKey } from "../../../routing/session-key.js";
 import { normalizeOptionalLowercaseString } from "../../../shared/string-coerce.js";
@@ -1644,6 +1645,19 @@ export async function runEmbeddedAttempt(
       activeSession.agent.streamFn = wrapStreamFnHandleSensitiveStopReason(
         activeSession.agent.streamFn,
       );
+
+      // Apply plugin-registered streamFn wrappers (e.g. per-call model routing).
+      const pluginStreamFnWrappers = getActivePluginRegistry()?.streamFnWrappers;
+      if (pluginStreamFnWrappers?.length) {
+        for (const wrapper of pluginStreamFnWrappers) {
+          try {
+            activeSession.agent.streamFn = wrapper(activeSession.agent.streamFn);
+          } catch (err) {
+            // Isolate wrapper failures — skip the failing wrapper rather than stalling the attempt.
+            log.warn(`plugin streamFn wrapper failed; skipping: ${String(err)}`);
+          }
+        }
+      }
 
       let idleTimeoutTrigger: ((error: Error) => void) | undefined;
 

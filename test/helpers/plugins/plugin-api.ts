@@ -47,6 +47,7 @@ export function createTestPluginApi(api: TestPluginApiInput = {}): OpenClawPlugi
     registerAgentToolResultMiddleware() {},
     registerDetachedTaskRuntime() {},
     registerMemoryCapability() {},
+    registerStreamFnWrapper() {},
     registerMemoryPromptSection() {},
     registerMemoryPromptSupplement() {},
     registerMemoryCorpusSupplement() {},
