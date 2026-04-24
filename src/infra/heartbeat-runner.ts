@@ -107,6 +107,7 @@ import {
 import {
   consumeSystemEventEntries,
   peekSystemEventEntries,
+  restoreSystemEventEntries,
   resolveSystemEventDeliveryContext,
 } from "./system-events.js";
 
@@ -670,6 +671,9 @@ function resolveHeartbeatRunPrompt(params: {
   const pendingEvents = params.preflight.shouldInspectPendingEvents
     ? pendingEventEntries.map((event) => event.text)
     : [];
+  const execPendingEventEntries = pendingEventEntries.filter((event) =>
+    isExecCompletionEvent(event.text),
+  );
   const cronEvents = pendingEventEntries
     .filter(
       (event) =>
@@ -677,6 +681,7 @@ function resolveHeartbeatRunPrompt(params: {
         isCronSystemEvent(event.text),
     )
     .map((event) => event.text);
+  const execEvents = pendingEvents.filter(isExecCompletionEvent);
   const hasExecCompletion = pendingEvents.some(isExecCompletionEvent);
   const hasCronEvents = cronEvents.length > 0;
 
@@ -716,7 +721,7 @@ After completing all due tasks, reply HEARTBEAT_OK.`;
 
   // Fallback to original behavior
   const basePrompt = hasExecCompletion
-    ? buildExecEventPrompt({ deliverToUser: params.canRelayToUser })
+    ? buildExecEventPrompt(execEvents, { deliverToUser: params.canRelayToUser })
     : hasCronEvents
       ? buildCronEventPrompt(cronEvents, { deliverToUser: params.canRelayToUser })
       : resolveHeartbeatPrompt(params.cfg, params.heartbeat);
@@ -851,6 +856,9 @@ export async function runHeartbeatOnce(opts: {
     startedAt,
     heartbeatFileContent: preflight.heartbeatFileContent,
   });
+  const execPendingEventEntries = preflight.pendingEventEntries.filter((event) =>
+    isExecCompletionEvent(event.text),
+  );
 
   // If no tasks are due, skip heartbeat entirely
   if (prompt === null) {
@@ -967,7 +975,16 @@ export async function runHeartbeatOnce(opts: {
     if (!preflight.shouldInspectPendingEvents || preflight.pendingEventEntries.length === 0) {
       return;
     }
+    if (!hasExecCompletion) {
+      consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+      return;
+    }
+
+    const deferredEntries = preflight.pendingEventEntries.filter(
+      (event) => !isExecCompletionEvent(event.text),
+    );
     consumeSystemEventEntries(sessionKey, preflight.pendingEventEntries);
+    restoreSystemEventEntries(sessionKey, deferredEntries);
   };
 
   const ctx = {
