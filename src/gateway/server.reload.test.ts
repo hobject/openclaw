@@ -879,6 +879,7 @@ describe("gateway hot reload", () => {
     });
   });
 
+
   it("serves secrets.reload immediately after startup without race failures", async () => {
     await writeEnvRefConfig();
     process.env.OPENAI_API_KEY = "sk-startup"; // pragma: allowlist secret

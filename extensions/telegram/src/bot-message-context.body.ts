@@ -142,7 +142,9 @@ export async function resolveTelegramInboundBody(params: {
     logger,
   } = params;
   const botUsername = normalizeOptionalLowercaseString(primaryCtx.me?.username);
-  const mentionConversationId = String(resolvedThreadId ?? chatId);
+  const mentionConversationId = isGroup
+    ? buildTelegramGroupPeerId(chatId, resolvedThreadId)
+    : String(chatId);
   const mentionRegexes = resolveMentionPatternsEnabled({
     cfg,
     provider: "telegram",
