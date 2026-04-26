@@ -77,10 +77,8 @@ export function buildInboundDedupeKey(ctx: MsgContext): string | null {
   if (!peerId) {
     return null;
   }
-  const messageKey = messageId
-    ? `id:${messageId}`
-    : `content:${resolveInboundContentFingerprint(ctx) ?? ""}`;
-  if (!messageKey || messageKey === "content:") {
+  const messageKey = messageId ?? `content:${resolveInboundContentFingerprint(ctx) ?? ""}`;
+  if (messageKey === "content:") {
     return null;
   }
   const sessionScope = resolveInboundDedupeSessionScope(ctx);
