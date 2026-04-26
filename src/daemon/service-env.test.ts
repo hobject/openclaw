@@ -13,22 +13,42 @@ import {
 } from "./service-env.js";
 
 describe("getMinimalServicePathParts - Linux user directories", () => {
-  it("includes user bin directories when HOME is set on Linux", () => {
+  it("includes stable user bin directories when HOME is set on Linux", () => {
     const result = getMinimalServicePathParts({
       platform: "linux",
       home: "/home/testuser",
     });
 
-    // Should include all common user bin directories
     expect(result).toContain("/home/testuser/.local/bin");
     expect(result).toContain("/home/testuser/.npm-global/bin");
     expect(result).toContain("/home/testuser/bin");
-    expect(result).toContain("/home/testuser/.nvm/current/bin");
-    expect(result).toContain("/home/testuser/.fnm/current/bin");
-    expect(result).toContain("/home/testuser/.volta/bin");
-    expect(result).toContain("/home/testuser/.asdf/shims");
     expect(result).toContain("/home/testuser/.local/share/pnpm");
-    expect(result).toContain("/home/testuser/.bun/bin");
+    expect(result).toContain("/home/testuser/.nix-profile/bin");
+  });
+
+  it("excludes Linux version manager directories from the minimal PATH", () => {
+    const result = getMinimalServicePathParts({
+      platform: "linux",
+      home: "/home/testuser",
+      env: {
+        NVM_DIR: "/opt/nvm",
+        FNM_DIR: "/opt/fnm",
+        VOLTA_HOME: "/opt/volta",
+        ASDF_DATA_DIR: "/opt/asdf",
+        BUN_INSTALL: "/opt/bun",
+      },
+    });
+
+    expect(result).not.toContain("/home/testuser/.nvm/current/bin");
+    expect(result).not.toContain("/home/testuser/.fnm/current/bin");
+    expect(result).not.toContain("/home/testuser/.volta/bin");
+    expect(result).not.toContain("/home/testuser/.asdf/shims");
+    expect(result).not.toContain("/home/testuser/.bun/bin");
+    expect(result).not.toContain("/opt/nvm/current/bin");
+    expect(result).not.toContain("/opt/fnm/current/bin");
+    expect(result).not.toContain("/opt/volta/bin");
+    expect(result).not.toContain("/opt/asdf/shims");
+    expect(result).not.toContain("/opt/bun/bin");
   });
 
   it("excludes user bin directories when HOME is undefined on Linux", () => {
@@ -75,7 +95,7 @@ describe("getMinimalServicePathParts - Linux user directories", () => {
     expect(extraDirIndex).toBeLessThan(userDirIndex);
   });
 
-  it("includes env-configured bin roots when HOME is set on Linux", () => {
+  it("includes env-configured stable bin roots when HOME is set on Linux", () => {
     const result = getMinimalServicePathPartsFromEnv({
       platform: "linux",
       env: {
@@ -92,11 +112,11 @@ describe("getMinimalServicePathParts - Linux user directories", () => {
 
     expect(result).toContain("/opt/pnpm");
     expect(result).toContain("/opt/npm/bin");
-    expect(result).toContain("/opt/bun/bin");
-    expect(result).toContain("/opt/volta/bin");
-    expect(result).toContain("/opt/asdf/shims");
-    expect(result).toContain("/opt/nvm/current/bin");
-    expect(result).toContain("/opt/fnm/current/bin");
+    expect(result).not.toContain("/opt/bun/bin");
+    expect(result).not.toContain("/opt/volta/bin");
+    expect(result).not.toContain("/opt/asdf/shims");
+    expect(result).not.toContain("/opt/nvm/current/bin");
+    expect(result).not.toContain("/opt/fnm/current/bin");
   });
 
   it("includes version manager directories on macOS when HOME is set", () => {
@@ -298,10 +318,11 @@ describe("buildMinimalServicePath", () => {
     });
     const parts = splitPath(result, "linux");
 
-    // Verify user directories are included
+    // Verify stable user directories are included
     expect(parts).toContain("/home/alice/.local/bin");
     expect(parts).toContain("/home/alice/.npm-global/bin");
-    expect(parts).toContain("/home/alice/.nvm/current/bin");
+    expect(parts).toContain("/home/alice/.local/share/pnpm");
+    expect(parts).not.toContain("/home/alice/.nvm/current/bin");
 
     // Verify system directories are also included
     expect(parts).toContain("/usr/local/bin");
@@ -365,7 +386,8 @@ describe("buildMinimalServicePath", () => {
     const parts = splitPath(result, "linux");
 
     expect(parts[0]).toBe("/home/alice/.nvm/versions/node/v22.22.0/bin");
-    expect(parts).toContain("/home/alice/.nvm/current/bin");
+    expect(parts).toContain("/home/alice/.local/bin");
+    expect(parts).not.toContain("/home/alice/.nvm/current/bin");
   });
 });
 

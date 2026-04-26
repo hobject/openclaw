@@ -86,24 +86,33 @@ function appendSubdir(base: string | undefined, subdir: string): string | undefi
   return base.endsWith(`/${subdir}`) ? base : path.posix.join(base, subdir);
 }
 
-function addCommonUserBinDirs(dirs: string[], home: string): void {
+function addSharedUserBinDirs(dirs: string[], home: string): void {
   dirs.push(`${home}/.local/bin`);
   dirs.push(`${home}/.npm-global/bin`);
   dirs.push(`${home}/bin`);
-  dirs.push(`${home}/.volta/bin`);
-  dirs.push(`${home}/.asdf/shims`);
-  dirs.push(`${home}/.bun/bin`);
 }
 
-function addCommonEnvConfiguredBinDirs(
+function addStableEnvConfiguredBinDirs(
   dirs: string[],
   env: Record<string, string | undefined> | undefined,
 ): void {
   addNonEmptyDir(dirs, env?.PNPM_HOME);
   addNonEmptyDir(dirs, appendSubdir(env?.NPM_CONFIG_PREFIX, "bin"));
+}
+
+function addVersionManagerEnvConfiguredBinDirs(
+  dirs: string[],
+  env: Record<string, string | undefined> | undefined,
+): void {
   addNonEmptyDir(dirs, appendSubdir(env?.BUN_INSTALL, "bin"));
   addNonEmptyDir(dirs, appendSubdir(env?.VOLTA_HOME, "bin"));
   addNonEmptyDir(dirs, appendSubdir(env?.ASDF_DATA_DIR, "shims"));
+}
+
+function addCommonVersionManagerUserBinDirs(dirs: string[], home: string): void {
+  dirs.push(`${home}/.volta/bin`);
+  dirs.push(`${home}/.asdf/shims`);
+  dirs.push(`${home}/.bun/bin`);
 }
 
 // Nix shell precedence: rightmost profile in NIX_PROFILES = highest priority.
@@ -154,7 +163,8 @@ export function resolveDarwinUserBinDirs(
   // Env-configured bin roots (override defaults when present).
   // Note: FNM_DIR on macOS defaults to ~/Library/Application Support/fnm
   // Note: PNPM_HOME on macOS defaults to ~/Library/pnpm
-  addCommonEnvConfiguredBinDirs(dirs, env);
+  addStableEnvConfiguredBinDirs(dirs, env);
+  addVersionManagerEnvConfiguredBinDirs(dirs, env);
   // nvm: no stable default path, relies on env or user's shell config
   // User must set NVM_DIR and source nvm.sh for it to work
   addNonEmptyDir(dirs, env?.NVM_DIR);
@@ -163,7 +173,8 @@ export function resolveDarwinUserBinDirs(
   // pnpm: binary is directly in PNPM_HOME (not in bin subdirectory)
 
   // Common user bin directories
-  addCommonUserBinDirs(dirs, home);
+  addSharedUserBinDirs(dirs, home);
+  addCommonVersionManagerUserBinDirs(dirs, home);
 
   // Nix Home Manager (cross-platform)
   addNixProfileBinDirs(dirs, home, env);
@@ -181,8 +192,8 @@ export function resolveDarwinUserBinDirs(
 }
 
 /**
- * Resolve common user bin directories for Linux.
- * These are paths where npm global installs and node version managers typically place binaries.
+ * Resolve stable user bin directories for Linux.
+ * These cover shared user bin locations, package managers with stable install roots, and Nix profiles.
  */
 export function resolveLinuxUserBinDirs(
   home: string | undefined,
@@ -194,20 +205,16 @@ export function resolveLinuxUserBinDirs(
 
   const dirs: string[] = [];
 
-  // Env-configured bin roots (override defaults when present).
-  addCommonEnvConfiguredBinDirs(dirs, env);
-  addNonEmptyDir(dirs, appendSubdir(env?.NVM_DIR, "current/bin"));
-  addNonEmptyDir(dirs, appendSubdir(env?.FNM_DIR, "current/bin"));
+  // Env-configured stable bin roots.
+  addStableEnvConfiguredBinDirs(dirs, env);
 
-  // Common user bin directories
-  addCommonUserBinDirs(dirs, home);
+  // Common user bin directories that do not depend on version managers.
+  addSharedUserBinDirs(dirs, home);
 
   // Nix Home Manager (cross-platform)
   addNixProfileBinDirs(dirs, home, env);
 
-  // Node version managers
-  dirs.push(`${home}/.nvm/current/bin`); // nvm with current symlink
-  dirs.push(`${home}/.fnm/current/bin`); // fnm
+  // Package managers with stable Linux install locations.
   dirs.push(`${home}/.local/share/pnpm`); // pnpm global bin
 
   return dirs;
@@ -223,7 +230,7 @@ export function getMinimalServicePathParts(options: MinimalServicePathOptions = 
   const extraDirs = options.extraDirs ?? [];
   const systemDirs = resolveSystemPathDirs(platform);
 
-  // Add user bin directories for version managers (npm global, nvm, fnm, volta, etc.)
+  // Add stable user bin directories for package managers, shared user bins, and Nix profiles.
   const userDirs =
     platform === "linux"
       ? resolveLinuxUserBinDirs(options.home, options.env)
