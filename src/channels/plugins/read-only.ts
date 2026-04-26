@@ -11,7 +11,6 @@ import {
   getCachedPluginJitiLoader,
   type PluginJitiLoaderCache,
 } from "../../plugins/jiti-loader-cache.js";
-import type { loadOpenClawPlugins as loadOpenClawPluginsType } from "../../plugins/loader.js";
 import type { PluginManifestRecord } from "../../plugins/manifest-registry.js";
 import { loadPluginManifestRegistryForPluginRegistry } from "../../plugins/plugin-registry.js";
 import { DEFAULT_ACCOUNT_ID, normalizeAccountId } from "../../routing/session-key.js";
@@ -32,8 +31,27 @@ const LOADER_MODULE_CANDIDATES = [
 ] as const;
 const jitiLoaders: PluginJitiLoaderCache = new Map();
 
+type SetupOnlyChannelPluginRegistry = {
+  channelSetups: Iterable<{
+    pluginId: string;
+    plugin: ChannelPlugin;
+  }>;
+};
+type LoadSetupOnlyChannelPlugins = (params: {
+  config: OpenClawConfig;
+  activationSourceConfig: OpenClawConfig;
+  env: NodeJS.ProcessEnv;
+  workspaceDir?: string;
+  cache: false;
+  activate: false;
+  includeSetupOnlyChannelPlugins: true;
+  forceSetupOnlyChannelPlugins: true;
+  requireSetupEntryForSetupOnlyChannelPlugins: true;
+  onlyPluginIds: string[];
+}) => SetupOnlyChannelPluginRegistry;
+
 type PluginLoaderModule = {
-  loadOpenClawPlugins: typeof loadOpenClawPluginsType;
+  loadOpenClawPlugins: LoadSetupOnlyChannelPlugins;
 };
 
 let pluginLoaderModule: PluginLoaderModule | undefined;
