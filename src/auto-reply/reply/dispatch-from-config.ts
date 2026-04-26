@@ -1003,7 +1003,6 @@ export async function dispatchReplyFromConfig(
     const onPlanUpdateFromReplyOptions = params.replyOptions?.onPlanUpdate;
     const onApprovalEventFromReplyOptions = params.replyOptions?.onApprovalEvent;
     const onPatchSummaryFromReplyOptions = params.replyOptions?.onPatchSummary;
-    const onReplyStartFromReplyOptions = params.replyOptions?.onReplyStart;
 
     const replyResolver =
       params.replyResolver ?? (await loadGetReplyFromConfigRuntime()).getReplyFromConfig;
@@ -1011,10 +1010,6 @@ export async function dispatchReplyFromConfig(
       ctx,
       {
         ...params.replyOptions,
-        onReplyStart: async () => {
-          markProgress();
-          await onReplyStartFromReplyOptions?.();
-        },
         typingPolicy: typing.typingPolicy,
         suppressTyping: typing.suppressTyping,
         onToolResult: (payload: ReplyPayload) => {
