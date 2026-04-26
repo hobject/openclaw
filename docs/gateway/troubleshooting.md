@@ -30,6 +30,42 @@ Expected healthy signals:
 - `openclaw channels status --probe` shows live per-account transport status and,
   where supported, probe/audit results such as `works` or `audit ok`.
 
+## Split brain installs and newer config guard
+
+Use this when a gateway service unexpectedly stops after an update, or logs show
+that one `openclaw` binary is older than the version that last wrote
+`openclaw.json`.
+
+OpenClaw stamps config writes with `meta.lastTouchedVersion`. Read-only commands
+can still inspect a config written by a newer OpenClaw, but process and service
+mutations refuse to continue from an older binary. Blocked actions include
+gateway service start, stop, restart, uninstall, forced service reinstall,
+service-mode gateway startup, and `gateway --force` port cleanup.
+
+```bash
+which openclaw
+openclaw --version
+openclaw gateway status --deep
+openclaw config get meta.lastTouchedVersion
+```
+
+Fix options:
+
+1. Fix `PATH` so `openclaw` resolves to the newer install, then rerun the action.
+2. Reinstall the intended gateway service from the newer install:
+
+   ```bash
+   openclaw gateway install --force
+   openclaw gateway restart
+   ```
+
+3. Remove stale system package or old wrapper entries that still point at an old
+   `openclaw` binary.
+
+For intentional downgrade or emergency recovery only, set
+`OPENCLAW_ALLOW_OLDER_BINARY_DESTRUCTIVE_ACTIONS=1` for the single command.
+Leave it unset for normal operation.
+
 ## Anthropic 429 extra usage required for long context
 
 Use this when logs/errors include:
@@ -55,9 +91,9 @@ Fix options:
 
 Related:
 
-- [/providers/anthropic](/providers/anthropic)
-- [/reference/token-use](/reference/token-use)
-- [/help/faq-first-run#why-am-i-seeing-http-429-ratelimiterror-from-anthropic](/help/faq-first-run#why-am-i-seeing-http-429-ratelimiterror-from-anthropic)
+- [Anthropic](/providers/anthropic)
+- [Token use and costs](/reference/token-use)
+- [Why am I seeing HTTP 429 from Anthropic?](/help/faq-first-run#why-am-i-seeing-http-429-ratelimiterror-from-anthropic)
 
 ## Local OpenAI-compatible backend passes direct probes but agent runs fail
 
@@ -110,9 +146,9 @@ Fix options:
 
 Related:
 
-- [/gateway/local-models](/gateway/local-models)
-- [/gateway/configuration](/gateway/configuration)
-- [/gateway/configuration-reference#openai-compatible-endpoints](/gateway/configuration-reference#openai-compatible-endpoints)
+- [Local models](/gateway/local-models)
+- [Configuration](/gateway/configuration)
+- [OpenAI-compatible endpoints](/gateway/configuration-reference#openai-compatible-endpoints)
 
 ## No replies
 
@@ -140,9 +176,9 @@ Common signatures:
 
 Related:
 
-- [/channels/troubleshooting](/channels/troubleshooting)
-- [/channels/pairing](/channels/pairing)
-- [/channels/groups](/channels/groups)
+- [Channel troubleshooting](/channels/troubleshooting)
+- [Pairing](/channels/pairing)
+- [Groups](/channels/groups)
 
 ## Dashboard control ui connectivity
 
@@ -200,6 +236,12 @@ Use `error.details.code` from the failed `connect` response to pick the next act
 | `AUTH_DEVICE_TOKEN_MISMATCH` | Cached per-device token is stale or revoked.                                                                                                                                                 | Rotate/re-approve device token using [devices CLI](/cli/devices), then reconnect.                                                                                                                                                                                                        |
 | `PAIRING_REQUIRED`           | Device identity needs approval. Check `error.details.reason` for `not-paired`, `scope-upgrade`, `role-upgrade`, or `metadata-upgrade`, and use `requestId` / `remediationHint` when present. | Approve pending request: `openclaw devices list` then `openclaw devices approve <requestId>`. Scope/role upgrades use the same flow after you review the requested access.                                                                                                               |
 
+Direct loopback backend RPCs authenticated with the shared gateway
+token/password should not depend on the CLI's paired-device scope baseline. If
+subagents or other internal calls still fail with `scope-upgrade`, verify the
+caller is using `client.id: "gateway-client"` and `client.mode: "backend"` and
+is not forcing an explicit `deviceIdentity` or device token.
+
 Device auth v2 migration check:
 
 ```bash
@@ -223,11 +265,11 @@ If `openclaw devices rotate` / `revoke` / `remove` is denied unexpectedly:
 
 Related:
 
-- [/web/control-ui](/web/control-ui)
-- [/gateway/configuration](/gateway/configuration) (gateway auth modes)
-- [/gateway/trusted-proxy-auth](/gateway/trusted-proxy-auth)
-- [/gateway/remote](/gateway/remote)
-- [/cli/devices](/cli/devices)
+- [Control UI](/web/control-ui)
+- [Configuration](/gateway/configuration) (gateway auth modes)
+- [Trusted proxy auth](/gateway/trusted-proxy-auth)
+- [Remote access](/gateway/remote)
+- [Devices](/cli/devices)
 
 ## Gateway service not running
 
@@ -258,9 +300,9 @@ Common signatures:
 
 Related:
 
-- [/gateway/background-process](/gateway/background-process)
-- [/gateway/configuration](/gateway/configuration)
-- [/gateway/doctor](/gateway/doctor)
+- [Background exec and process tool](/gateway/background-process)
+- [Configuration](/gateway/configuration)
+- [Doctor](/gateway/doctor)
 
 ## Gateway restored last-known-good config
 
@@ -287,6 +329,9 @@ What happened:
 - OpenClaw preserved the rejected payload as `.clobbered.*`.
 - The active config was restored from the last validated last-known-good copy.
 - The next main-agent turn is warned not to blindly rewrite the rejected config.
+- If all validation issues were under `plugins.entries.<id>...`, OpenClaw would
+  not restore the whole file. Plugin-local failures stay loud while unrelated
+  user settings remain in the active config.
 
 Inspect and repair:
 
@@ -315,10 +360,10 @@ Fix options:
 
 Related:
 
-- [/gateway/configuration#strict-validation](/gateway/configuration#strict-validation)
-- [/gateway/configuration#config-hot-reload](/gateway/configuration#config-hot-reload)
-- [/cli/config](/cli/config)
-- [/gateway/doctor](/gateway/doctor)
+- [Configuration: strict validation](/gateway/configuration#strict-validation)
+- [Configuration: hot reload](/gateway/configuration#config-hot-reload)
+- [Config](/cli/config)
+- [Doctor](/gateway/doctor)
 
 ## Gateway probe warnings
 
@@ -345,9 +390,9 @@ Common signatures:
 
 Related:
 
-- [/cli/gateway](/cli/gateway)
-- [/gateway#multiple-gateways-same-host](/gateway#multiple-gateways-same-host)
-- [/gateway/remote](/gateway/remote)
+- [Gateway](/cli/gateway)
+- [Multiple gateways on the same host](/gateway#multiple-gateways-same-host)
+- [Remote access](/gateway/remote)
 
 ## Channel connected messages not flowing
 
@@ -375,10 +420,10 @@ Common signatures:
 
 Related:
 
-- [/channels/troubleshooting](/channels/troubleshooting)
-- [/channels/whatsapp](/channels/whatsapp)
-- [/channels/telegram](/channels/telegram)
-- [/channels/discord](/channels/discord)
+- [Channel troubleshooting](/channels/troubleshooting)
+- [WhatsApp](/channels/whatsapp)
+- [Telegram](/channels/telegram)
+- [Discord](/channels/discord)
 
 ## Cron and heartbeat delivery
 
@@ -410,9 +455,9 @@ Common signatures:
 
 Related:
 
-- [/automation/cron-jobs#troubleshooting](/automation/cron-jobs#troubleshooting)
-- [/automation/cron-jobs](/automation/cron-jobs)
-- [/gateway/heartbeat](/gateway/heartbeat)
+- [Scheduled tasks: troubleshooting](/automation/cron-jobs#troubleshooting)
+- [Scheduled tasks](/automation/cron-jobs)
+- [Heartbeat](/gateway/heartbeat)
 
 ## Node paired tool fails
 
@@ -441,9 +486,9 @@ Common signatures:
 
 Related:
 
-- [/nodes/troubleshooting](/nodes/troubleshooting)
-- [/nodes/index](/nodes/index)
-- [/tools/exec-approvals](/tools/exec-approvals)
+- [Node troubleshooting](/nodes/troubleshooting)
+- [Nodes](/nodes/index)
+- [Exec approvals](/tools/exec-approvals)
 
 ## Browser tool fails
 
@@ -489,8 +534,8 @@ Common signatures:
 
 Related:
 
-- [/tools/browser-linux-troubleshooting](/tools/browser-linux-troubleshooting)
-- [/tools/browser](/tools/browser)
+- [Browser troubleshooting](/tools/browser-linux-troubleshooting)
+- [Browser (OpenClaw-managed)](/tools/browser)
 
 ## If you upgraded and something suddenly broke
 
@@ -563,9 +608,9 @@ openclaw gateway restart
 
 Related:
 
-- [/gateway/pairing](/gateway/pairing)
-- [/gateway/authentication](/gateway/authentication)
-- [/gateway/background-process](/gateway/background-process)
+- [Gateway-owned pairing](/gateway/pairing)
+- [Authentication](/gateway/authentication)
+- [Background exec and process tool](/gateway/background-process)
 
 ## Related
 

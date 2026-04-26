@@ -69,6 +69,7 @@ const browserConfigMocks = vi.hoisted(() => ({
     controlPort: 18791,
     profiles: {},
     defaultProfile: "openclaw",
+    actionTimeoutMs: 60_000,
   })),
   resolveProfile: vi.fn((resolved: Record<string, unknown>, name: string) => {
     const profile = (resolved.profiles as Record<string, Record<string, unknown>> | undefined)?.[
@@ -146,6 +147,7 @@ vi.mock("openclaw/plugin-sdk/config-runtime", async () => {
 });
 
 const sessionTabRegistryMocks = vi.hoisted(() => ({
+  touchSessionBrowserTab: vi.fn(),
   trackSessionBrowserTab: vi.fn(),
   untrackSessionBrowserTab: vi.fn(),
 }));
@@ -248,6 +250,7 @@ function resetBrowserToolMocks() {
     controlPort: 18791,
     profiles: {},
     defaultProfile: "openclaw",
+    actionTimeoutMs: 60_000,
   });
   nodesUtilsMocks.listNodes.mockResolvedValue([]);
   browserToolTesting.setDepsForTest({
@@ -291,6 +294,7 @@ function setResolvedBrowserProfiles(
     controlPort: 18791,
     profiles,
     defaultProfile,
+    actionTimeoutMs: 60_000,
   });
 }
 
@@ -379,7 +383,69 @@ describe("browser tool snapshot maxChars", () => {
     const tool = createBrowserTool();
     await tool.execute?.("call-1", { action: "profiles" });
 
-    expect(browserClientMocks.browserProfiles).toHaveBeenCalledWith(undefined);
+    expect(browserClientMocks.browserProfiles).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({ timeoutMs: undefined }),
+    );
+  });
+
+  it("uses a longer default timeout for existing-session profile status through node proxy", async () => {
+    mockSingleBrowserProxyNode();
+    setResolvedBrowserProfiles({
+      user: { driver: "existing-session", attachOnly: true, color: "#00AA00" },
+    });
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", { action: "status", profile: "user", target: "node" });
+
+    expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
+      "node.invoke",
+      { timeoutMs: 50_000 },
+      expect.objectContaining({
+        params: expect.objectContaining({
+          method: "GET",
+          path: "/",
+          profile: "user",
+          timeoutMs: 45_000,
+        }),
+      }),
+    );
+  });
+
+  it("passes top-level timeoutMs through to existing-session open", async () => {
+    setResolvedBrowserProfiles({
+      user: { driver: "existing-session", attachOnly: true, color: "#00AA00" },
+    });
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "open",
+      profile: "user",
+      url: "https://example.com",
+      timeoutMs: 60_000,
+    });
+
+    expect(browserClientMocks.browserOpenTab).toHaveBeenCalledWith(
+      undefined,
+      "https://example.com",
+      expect.objectContaining({ profile: "user", timeoutMs: 60_000 }),
+    );
+  });
+
+  it("passes top-level timeoutMs through to close without targetId", async () => {
+    setResolvedBrowserProfiles({
+      user: { driver: "existing-session", attachOnly: true, color: "#00AA00" },
+    });
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "close",
+      profile: "user",
+      timeoutMs: 60_000,
+    });
+
+    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
+      undefined,
+      { kind: "close" },
+      expect.objectContaining({ profile: "user", timeoutMs: 60_000 }),
+    );
   });
 
   it("passes refs mode through to browser snapshot", async () => {
@@ -568,6 +634,86 @@ describe("browser tool snapshot maxChars", () => {
     expect(browserClientMocks.browserDoctor).not.toHaveBeenCalled();
   });
 
+  it("passes screenshot timeoutMs to the host browser client", async () => {
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "screenshot",
+      target: "host",
+      targetId: "tab-1",
+      timeoutMs: 12_345,
+    });
+
+    expect(browserActionsMocks.browserScreenshotAction).toHaveBeenCalledWith(
+      undefined,
+      expect.objectContaining({
+        targetId: "tab-1",
+        timeoutMs: 12_345,
+      }),
+    );
+  });
+
+  it("passes screenshot timeoutMs through the node browser proxy", async () => {
+    mockSingleBrowserProxyNode();
+    gatewayMocks.callGatewayTool.mockResolvedValueOnce({
+      ok: true,
+      payload: {
+        result: { ok: true, path: "/tmp/test.png" },
+      },
+    });
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "screenshot",
+      target: "node",
+      targetId: "tab-1",
+      timeoutMs: 12_345,
+    });
+
+    expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
+      "node.invoke",
+      { timeoutMs: 17_345 },
+      expect.objectContaining({
+        params: expect.objectContaining({
+          method: "POST",
+          path: "/screenshot",
+          timeoutMs: 12_345,
+          body: expect.objectContaining({
+            targetId: "tab-1",
+            timeoutMs: 12_345,
+          }),
+        }),
+      }),
+    );
+  });
+
+  it("uses the screenshot default timeout for node browser proxy requests", async () => {
+    mockSingleBrowserProxyNode();
+    gatewayMocks.callGatewayTool.mockResolvedValueOnce({
+      ok: true,
+      payload: {
+        result: { ok: true, path: "/tmp/test.png" },
+      },
+    });
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "screenshot",
+      target: "node",
+      targetId: "tab-1",
+    });
+
+    expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
+      "node.invoke",
+      { timeoutMs: 25_000 },
+      expect.objectContaining({
+        params: expect.objectContaining({
+          timeoutMs: 20_000,
+          body: expect.objectContaining({
+            timeoutMs: 20_000,
+          }),
+        }),
+      }),
+    );
+  });
+
   it("falls back to role refs when a node snapshot cannot provide aria refs", async () => {
     mockSingleBrowserProxyNode();
     gatewayMocks.callGatewayTool
@@ -670,7 +816,7 @@ describe("browser tool snapshot maxChars", () => {
 
     expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
       "node.invoke",
-      { timeoutMs: 25000 },
+      { timeoutMs: 50_000 },
       expect.objectContaining({
         nodeId: "node-1",
         command: "browser.proxy",
@@ -678,7 +824,7 @@ describe("browser tool snapshot maxChars", () => {
           profile: "user",
           path: "/",
           method: "GET",
-          timeoutMs: 20000,
+          timeoutMs: 45_000,
         }),
       }),
     );
@@ -729,7 +875,7 @@ describe("browser tool snapshot maxChars", () => {
 
     expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
       "node.invoke",
-      { timeoutMs: 25000 },
+      { timeoutMs: 50_000 },
       expect.objectContaining({
         nodeId: "node-1",
         command: "browser.proxy",
@@ -737,6 +883,7 @@ describe("browser tool snapshot maxChars", () => {
           profile: "user",
           path: "/",
           method: "GET",
+          timeoutMs: 45_000,
         }),
       }),
     );
@@ -753,7 +900,7 @@ describe("browser tool snapshot maxChars", () => {
 
     expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
       "node.invoke",
-      { timeoutMs: 25000 },
+      { timeoutMs: 50_000 },
       expect.objectContaining({
         nodeId: "node-1",
         command: "browser.proxy",
@@ -761,6 +908,7 @@ describe("browser tool snapshot maxChars", () => {
           profile: "user",
           path: "/",
           method: "GET",
+          timeoutMs: 45_000,
         }),
       }),
     );
@@ -809,6 +957,28 @@ describe("browser tool url alias support", () => {
     expect(sessionTabRegistryMocks.trackSessionBrowserTab).toHaveBeenCalledWith({
       sessionKey: "agent:main:main",
       targetId: "tab-123",
+      baseUrl: undefined,
+      profile: undefined,
+    });
+  });
+
+  it("touches tracked tabs for direct tab activity", async () => {
+    browserClientMocks.browserSnapshot.mockResolvedValueOnce({
+      ok: true,
+      format: "ai",
+      targetId: "tab-live",
+      url: "https://example.com",
+      snapshot: "ok",
+    });
+    const tool = createBrowserTool({ agentSessionKey: "agent:main:main" });
+    await tool.execute?.("call-1", {
+      action: "snapshot",
+      targetId: "tab-live",
+    });
+
+    expect(sessionTabRegistryMocks.touchSessionBrowserTab).toHaveBeenCalledWith({
+      sessionKey: "agent:main:main",
+      targetId: "tab-live",
       baseUrl: undefined,
       profile: undefined,
     });
@@ -909,6 +1079,87 @@ describe("browser tool act compatibility", () => {
         targetId: "tab-2",
       },
       expect.objectContaining({ profile: undefined }),
+    );
+  });
+
+  it("applies configured browser action timeout when act timeout is omitted", async () => {
+    configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
+
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "act",
+      request: {
+        kind: "wait",
+        timeMs: 20_000,
+      },
+    });
+
+    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
+      undefined,
+      {
+        kind: "wait",
+        timeMs: 20_000,
+        timeoutMs: 45_000,
+      },
+      expect.objectContaining({ profile: undefined }),
+    );
+  });
+
+  it("does not inject unsupported action timeout for existing-session type actions", async () => {
+    setResolvedBrowserProfiles({
+      user: { driver: "existing-session", attachOnly: true, color: "#00AA00" },
+    });
+    configMocks.loadConfig.mockReturnValue({ browser: { actionTimeoutMs: 45_000 } });
+
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "act",
+      profile: "user",
+      target: "host",
+      request: {
+        kind: "type",
+        ref: "f1e3",
+        text: "Test Title",
+      },
+    });
+
+    expect(browserActionsMocks.browserAct).toHaveBeenCalledWith(
+      undefined,
+      {
+        kind: "type",
+        ref: "f1e3",
+        text: "Test Title",
+      },
+      expect.objectContaining({ profile: "user" }),
+    );
+  });
+
+  it("passes configured act timeout through node proxy with transport slack", async () => {
+    mockSingleBrowserProxyNode();
+    configMocks.loadConfig.mockReturnValue({
+      browser: {
+        actionTimeoutMs: 45_000,
+      },
+      gateway: { nodes: { browser: { node: "node-1" } } },
+    });
+
+    const tool = createBrowserTool();
+    await tool.execute?.("call-1", {
+      action: "act",
+      target: "node",
+      request: { kind: "wait", timeMs: 20_000 },
+    });
+
+    expect(gatewayMocks.callGatewayTool).toHaveBeenCalledWith(
+      "node.invoke",
+      { timeoutMs: 55_000 },
+      expect.objectContaining({
+        params: expect.objectContaining({
+          path: "/act",
+          body: { kind: "wait", timeMs: 20_000, timeoutMs: 45_000 },
+          timeoutMs: 45_000 + 5_000,
+        }),
+      }),
     );
   });
 });
