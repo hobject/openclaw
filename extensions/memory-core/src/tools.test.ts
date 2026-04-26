@@ -126,6 +126,12 @@ describe("memory_search unavailable payloads", () => {
       expect.any(Number),
     );
   });
+});
+
+describe("memory_search corpus labels", () => {
+  beforeEach(() => {
+    resetMemoryToolMockState({ searchImpl: async () => [] });
+  });
 
   it("re-resolves config when executing a previously created tool", async () => {
     const startupConfig = asOpenClawConfig({
