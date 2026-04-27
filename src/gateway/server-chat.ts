@@ -1,10 +1,25 @@
 import { DEFAULT_HEARTBEAT_ACK_MAX_CHARS, stripHeartbeatToken } from "../auto-reply/heartbeat.js";
 import { normalizeVerboseLevel } from "../auto-reply/thinking.js";
 import { getRuntimeConfig } from "../config/config.js";
+import { type EmotionMode, normalizeEmotionMode } from "../emotion-mode.js";
 import { type AgentEventPayload, getAgentRunContext } from "../infra/agent-events.js";
 import { detectErrorKind, type ErrorKind } from "../infra/errors.js";
 import { resolveHeartbeatVisibility } from "../infra/heartbeat-visibility.js";
+import { sanitizeDirectiveAndEmotionTagsForDisplay } from "../utils/directive-tags.js";
 import { setSafeTimeout } from "../utils/timer-delay.js";
+import {
+  type CachedLiveEmotionMode,
+  type ChatRunEntry,
+  type ChatRunRegistry,
+  type ChatRunState,
+  createChatRunRegistry,
+  createChatRunState,
+} from "./server-chat-state.js";
+
+// Re-export so existing consumers (e.g. server-maintenance, server-node-events-types)
+// continue to import from server-chat. Definitions live in server-chat-state.
+export type { CachedLiveEmotionMode, ChatRunEntry, ChatRunRegistry, ChatRunState };
+export { createChatRunRegistry, createChatRunState };
 import {
   normalizeLiveAssistantEventText,
   projectLiveAssistantBufferedText,
@@ -84,108 +99,13 @@ function normalizeHeartbeatChatFinalText(params: {
   return { suppress: false, text: stripped.text };
 }
 
-export type ChatRunEntry = {
-  sessionKey: string;
-  clientRunId: string;
-};
+// PR-D: per-session emotion mode for visible-stream sanitization. The
+// resolveMergedAssistantText / appendUniqueSuffix helpers are imported from
+// the canonical chat-merge module on main; we add only the emotion-mode lookup.
+const LIVE_EMOTION_MODE_CACHE_TTL_MS = 250;
 
-export type ChatRunRegistry = {
-  add: (sessionId: string, entry: ChatRunEntry) => void;
-  peek: (sessionId: string) => ChatRunEntry | undefined;
-  shift: (sessionId: string) => ChatRunEntry | undefined;
-  remove: (sessionId: string, clientRunId: string, sessionKey?: string) => ChatRunEntry | undefined;
-  clear: () => void;
-};
-
-export function createChatRunRegistry(): ChatRunRegistry {
-  const chatRunSessions = new Map<string, ChatRunEntry[]>();
-
-  const add = (sessionId: string, entry: ChatRunEntry) => {
-    const queue = chatRunSessions.get(sessionId);
-    if (queue) {
-      queue.push(entry);
-    } else {
-      chatRunSessions.set(sessionId, [entry]);
-    }
-  };
-
-  const peek = (sessionId: string) => chatRunSessions.get(sessionId)?.[0];
-
-  const shift = (sessionId: string) => {
-    const queue = chatRunSessions.get(sessionId);
-    if (!queue || queue.length === 0) {
-      return undefined;
-    }
-    const entry = queue.shift();
-    if (!queue.length) {
-      chatRunSessions.delete(sessionId);
-    }
-    return entry;
-  };
-
-  const remove = (sessionId: string, clientRunId: string, sessionKey?: string) => {
-    const queue = chatRunSessions.get(sessionId);
-    if (!queue || queue.length === 0) {
-      return undefined;
-    }
-    const idx = queue.findIndex(
-      (entry) =>
-        entry.clientRunId === clientRunId && (sessionKey ? entry.sessionKey === sessionKey : true),
-    );
-    if (idx < 0) {
-      return undefined;
-    }
-    const [entry] = queue.splice(idx, 1);
-    if (!queue.length) {
-      chatRunSessions.delete(sessionId);
-    }
-    return entry;
-  };
-
-  const clear = () => {
-    chatRunSessions.clear();
-  };
-
-  return { add, peek, shift, remove, clear };
-}
-
-export type ChatRunState = {
-  registry: ChatRunRegistry;
-  rawBuffers: Map<string, string>;
-  buffers: Map<string, string>;
-  deltaSentAt: Map<string, number>;
-  /** Length of text at the time of the last broadcast, used to avoid duplicate flushes. */
-  deltaLastBroadcastLen: Map<string, number>;
-  abortedRuns: Map<string, number>;
-  clear: () => void;
-};
-
-export function createChatRunState(): ChatRunState {
-  const registry = createChatRunRegistry();
-  const rawBuffers = new Map<string, string>();
-  const buffers = new Map<string, string>();
-  const deltaSentAt = new Map<string, number>();
-  const deltaLastBroadcastLen = new Map<string, number>();
-  const abortedRuns = new Map<string, number>();
-
-  const clear = () => {
-    registry.clear();
-    rawBuffers.clear();
-    buffers.clear();
-    deltaSentAt.clear();
-    deltaLastBroadcastLen.clear();
-    abortedRuns.clear();
-  };
-
-  return {
-    registry,
-    rawBuffers,
-    buffers,
-    deltaSentAt,
-    deltaLastBroadcastLen,
-    abortedRuns,
-    clear,
-  };
+function resolveSessionEmotionMode(sessionKey: string) {
+  return normalizeEmotionMode(loadSessionEntry(sessionKey).entry?.emotionMode) ?? "off";
 }
 
 export type ToolEventRecipientRegistry = {
@@ -446,6 +366,7 @@ export function createAgentEventHandler({
   const clearBufferedChatState = (clientRunId: string) => {
     chatRunState.rawBuffers.delete(clientRunId);
     chatRunState.buffers.delete(clientRunId);
+    chatRunState.emotionModes.delete(clientRunId);
     chatRunState.deltaSentAt.delete(clientRunId);
     chatRunState.deltaLastBroadcastLen.delete(clientRunId);
   };
@@ -504,6 +425,7 @@ export function createAgentEventHandler({
       fastMode: row?.fastMode,
       verboseLevel: row?.verboseLevel,
       traceLevel: row?.traceLevel,
+      emotionMode: row?.emotionMode,
       reasoningLevel: row?.reasoningLevel,
       elevatedLevel: row?.elevatedLevel,
       sendPolicy: row?.sendPolicy,
@@ -636,6 +558,20 @@ export function createAgentEventHandler({
     pendingTerminalLifecycleErrors.set(evt.runId, timer);
   };
 
+  const resolveLiveEmotionMode = (sessionKey: string, clientRunId: string): EmotionMode => {
+    const now = Date.now();
+    const cached = chatRunState.emotionModes.get(clientRunId);
+    if (cached && cached.expiresAt > now) {
+      return cached.mode;
+    }
+    const mode = resolveSessionEmotionMode(sessionKey);
+    chatRunState.emotionModes.set(clientRunId, {
+      mode,
+      expiresAt: now + LIVE_EMOTION_MODE_CACHE_TTL_MS,
+    });
+    return mode;
+  };
+
   const emitChatDelta = (
     sessionKey: string,
     clientRunId: string,
@@ -656,8 +592,14 @@ export function createAgentEventHandler({
     }
     chatRunState.rawBuffers.set(clientRunId, mergedRawText);
     const projected = projectLiveAssistantBufferedText(mergedRawText);
-    const mergedText = projected.text;
-    chatRunState.buffers.set(clientRunId, mergedText);
+    // PR-D: keep the durable buffer unsanitized. Streaming display may hide a
+    // trailing partial emotion tag, but the final event must be rebuilt from the
+    // raw buffer so literal text like `Use [` can recover when more tokens arrive.
+    chatRunState.buffers.set(clientRunId, projected.text);
+    const mergedText = sanitizeDirectiveAndEmotionTagsForDisplay(projected.text, {
+      emotionMode: resolveLiveEmotionMode(sessionKey, clientRunId),
+      hideTrailingPartialEmotionTag: true,
+    }).text;
     if (projected.suppress) {
       return;
     }
@@ -687,6 +629,7 @@ export function createAgentEventHandler({
   };
 
   const resolveBufferedChatTextState = (
+    sessionKey: string,
     clientRunId: string,
     sourceRunId: string,
     options?: { suppressLeadFragments?: boolean },
@@ -702,8 +645,12 @@ export function createAgentEventHandler({
     const projected = projectLiveAssistantBufferedText(normalizedHeartbeatText.text.trim(), {
       suppressLeadFragments: options?.suppressLeadFragments,
     });
+    const visibleText = sanitizeDirectiveAndEmotionTagsForDisplay(projected.text.trim(), {
+      emotionMode: resolveLiveEmotionMode(sessionKey, clientRunId),
+      hideTrailingPartialEmotionTag: false,
+    }).text;
     return {
-      text: projected.text.trim(),
+      text: visibleText,
       shouldSuppressSilent: normalizedHeartbeatText.suppress || projected.suppress,
     };
   };
@@ -714,9 +661,14 @@ export function createAgentEventHandler({
     sourceRunId: string,
     seq: number,
   ) => {
-    const { text, shouldSuppressSilent } = resolveBufferedChatTextState(clientRunId, sourceRunId, {
-      suppressLeadFragments: true,
-    });
+    const { text, shouldSuppressSilent } = resolveBufferedChatTextState(
+      sessionKey,
+      clientRunId,
+      sourceRunId,
+      {
+        suppressLeadFragments: true,
+      },
+    );
     const shouldSuppressHeartbeatStreaming = shouldHideHeartbeatChatOutput(
       clientRunId,
       sourceRunId,
@@ -758,9 +710,14 @@ export function createAgentEventHandler({
     stopReason?: string,
     errorKind?: ErrorKind,
   ) => {
-    const { text, shouldSuppressSilent } = resolveBufferedChatTextState(clientRunId, sourceRunId, {
-      suppressLeadFragments: false,
-    });
+    const { text, shouldSuppressSilent } = resolveBufferedChatTextState(
+      sessionKey,
+      clientRunId,
+      sourceRunId,
+      {
+        suppressLeadFragments: false,
+      },
+    );
     // Flush any throttled delta so streaming clients receive the complete text
     // before the final event. The 150 ms throttle in emitChatDelta may have
     // suppressed the most recent chunk, leaving the client with stale text.
@@ -769,6 +726,7 @@ export function createAgentEventHandler({
     chatRunState.deltaLastBroadcastLen.delete(clientRunId);
     chatRunState.rawBuffers.delete(clientRunId);
     chatRunState.buffers.delete(clientRunId);
+    chatRunState.emotionModes.delete(clientRunId);
     chatRunState.deltaSentAt.delete(clientRunId);
     if (jobState === "done") {
       const payload = {

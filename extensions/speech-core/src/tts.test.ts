@@ -1,11 +1,11 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   clearRuntimeConfigSnapshot,
   setRuntimeConfigSnapshot,
   type OpenClawConfig,
 } from "openclaw/plugin-sdk/config-runtime";
-import type { ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
+import { setReplyPayloadMetadata, type ReplyPayload } from "openclaw/plugin-sdk/reply-payload";
 import type {
   SpeechProviderPlugin,
   SpeechProviderPrepareSynthesisContext,
@@ -27,6 +27,9 @@ const synthesizeMock = vi.hoisted(() =>
 );
 const prepareSynthesisMock = vi.hoisted(() =>
   vi.fn(async (_ctx: SpeechProviderPrepareSynthesisContext) => undefined),
+);
+const summarizeTextMock = vi.hoisted(() =>
+  vi.fn(async () => ({ summary: "[warmly] compact summary", latencyMs: 1 })),
 );
 
 const listSpeechProvidersMock = vi.hoisted(() => vi.fn());
@@ -75,6 +78,7 @@ vi.mock("../api.js", async () => {
     getSpeechProvider: getSpeechProviderMock,
     listSpeechProviders: listSpeechProvidersMock,
     scheduleCleanup: vi.fn(),
+    summarizeText: summarizeTextMock,
   };
 });
 
@@ -170,6 +174,7 @@ describe("speech-core native voice-note routing", () => {
     clearRuntimeConfigSnapshot();
     synthesizeMock.mockClear();
     prepareSynthesisMock.mockClear();
+    summarizeTextMock.mockClear();
     installSpeechProviders([createMockSpeechProvider()]);
   });
 
@@ -567,6 +572,763 @@ describe("speech-core native voice-note routing", () => {
       persona: "alfred",
       personaBinding: "applied",
     });
+  });
+
+  it("skips per-provider routed text that exceeds the hard max length", async () => {
+    const synthesize = vi.fn(synthesizeMock);
+    installSpeechProviders([
+      createMockSpeechProvider("mock", {
+        synthesize,
+      }),
+    ]);
+
+    const result = await synthesizeSpeech({
+      text: "short text",
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            provider: "mock",
+            maxTextLength: 20,
+          },
+        },
+      },
+      resolveText: () => "x".repeat(21),
+      minTextLength: 10,
+    });
+
+    expect(result.success).toBe(false);
+    expect(synthesize).not.toHaveBeenCalled();
+    expect(result.attempts?.[0]).toMatchObject({
+      provider: "mock",
+      outcome: "skipped",
+      reasonCode: "speech_text_too_long",
+    });
+  });
+
+  it("allows long source text when provider-routed text is within the hard max length", async () => {
+    const synthesize = vi.fn(synthesizeMock);
+    installSpeechProviders([
+      createMockSpeechProvider("mock", {
+        synthesize,
+      }),
+    ]);
+
+    const result = await synthesizeSpeech({
+      text: "x".repeat(100),
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            provider: "mock",
+            maxTextLength: 20,
+          },
+        },
+      },
+      resolveText: () => "short speech text",
+      minTextLength: 10,
+    });
+
+    expect(result.success).toBe(true);
+    expect(synthesize).toHaveBeenCalledWith(expect.objectContaining({ text: "short speech text" }));
+  });
+
+  it("preserves expressive source text for tag-aware providers when ttsSourceText metadata is present", async () => {
+    const elevenSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+    });
+    installSpeechProviders([eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath: `/tmp/openclaw-tts-pra-eleven-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      { ttsSourceText: "[warmly] Hello there, friend." },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(elevenSynthesize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "[warmly] Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("falls back to plain visible text for providers without preserve_expressive_tags capability", async () => {
+    const plainSynthesize = vi.fn(synthesizeMock);
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+    });
+    installSpeechProviders([plain]);
+    const cfg = createTtsConfig("openclaw-tts-pra-plain-test");
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      { ttsSourceText: "[warmly] Hello there, friend." },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(plainSynthesize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("routes per provider when an expressive primary fails over to a plain fallback", async () => {
+    const elevenSynthesize = vi.fn(async () => {
+      throw new Error("elevenlabs unavailable");
+    });
+    const plainSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+      autoSelectOrder: 1,
+    });
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([eleven, plain]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath: `/tmp/openclaw-tts-pra-fallback-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      { ttsSourceText: "[warmly] Hello there, friend." },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(elevenSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "[warmly] Hello there, friend." }),
+      );
+      expect(plainSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("supplies expressive source text again when failing over from a plain primary to a tag-aware fallback", async () => {
+    const plainSynthesize = vi.fn(async () => {
+      throw new Error("mock unavailable");
+    });
+    const elevenSynthesize = vi.fn(synthesizeMock);
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 1,
+    });
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([plain, eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "mock",
+          prefsPath: `/tmp/openclaw-tts-pra-reverse-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      { ttsSourceText: "[warmly] Hello there, friend." },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(plainSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "Hello there, friend." }),
+      );
+      expect(elevenSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "[warmly] Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("leaves behavior unchanged when ttsSourceText metadata is absent", async () => {
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+    });
+    installSpeechProviders([eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath: `/tmp/openclaw-tts-pra-no-metadata-test.json`,
+        },
+      },
+    };
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload: { text: "Hello there, friend." } satisfies ReplyPayload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(synthesizeMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("does not resolve provider config for tagged replies that should skip TTS", async () => {
+    const resolveConfig = vi.fn(() => {
+      throw new Error("provider config should not be resolved");
+    });
+    installSpeechProviders([
+      createMockSpeechProvider("mock", {
+        resolveConfig,
+      }),
+    ]);
+
+    const result = await maybeApplyTtsToPayload({
+      payload: { text: "Visible reply without a TTS directive." } satisfies ReplyPayload,
+      cfg: {
+        messages: {
+          tts: {
+            enabled: true,
+            auto: "tagged",
+            provider: "mock",
+            prefsPath: "/tmp/openclaw-tts-tagged-skip-preflight-test.json",
+          },
+        },
+      },
+      channel: "slack",
+      kind: "final",
+    });
+
+    expect(result).toEqual({ text: "Visible reply without a TTS directive." });
+    expect(resolveConfig).not.toHaveBeenCalled();
+    expect(synthesizeMock).not.toHaveBeenCalled();
+  });
+
+  it("respects expressiveTagsModels allowlist — strips tags when active model is not in the allowlist", async () => {
+    const elevenSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: {
+        sourceTextHandling: "preserve_expressive_tags",
+        expressiveTagsModels: ["eleven_v3"],
+      },
+      synthesize: elevenSynthesize,
+      resolveConfig: ({ rawConfig }) => {
+        const providers = (rawConfig?.providers as Record<string, unknown>) ?? {};
+        const elevenCfg = (providers.elevenlabs as Record<string, unknown>) ?? {};
+        return { modelId: elevenCfg.modelId ?? "eleven_multilingual_v2" };
+      },
+    });
+    installSpeechProviders([eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          providers: { elevenlabs: { modelId: "eleven_multilingual_v2" } },
+          prefsPath: `/tmp/openclaw-tts-pra-allowlist-strip.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      {
+        ttsSourceText: "[warmly] Hello there, friend.",
+        ttsPlainText: "Hello there, friend.",
+      },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      // ElevenLabs is the active provider, but the configured model
+      // (`eleven_multilingual_v2`) is not in the `expressiveTagsModels`
+      // allowlist — so it should receive the plain variant, not expressive.
+      expect(elevenSynthesize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("respects expressiveTagsModels allowlist — preserves tags when active model is in the allowlist", async () => {
+    const elevenSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: {
+        sourceTextHandling: "preserve_expressive_tags",
+        expressiveTagsModels: ["eleven_v3"],
+      },
+      synthesize: elevenSynthesize,
+      resolveConfig: ({ rawConfig }) => {
+        const providers = (rawConfig?.providers as Record<string, unknown>) ?? {};
+        const elevenCfg = (providers.elevenlabs as Record<string, unknown>) ?? {};
+        return { modelId: elevenCfg.modelId ?? "eleven_multilingual_v2" };
+      },
+    });
+    installSpeechProviders([eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          providers: { elevenlabs: { modelId: "eleven_v3" } },
+          prefsPath: `/tmp/openclaw-tts-pra-allowlist-preserve.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "Hello there, friend." } satisfies ReplyPayload,
+      {
+        ttsSourceText: "[warmly] Hello there, friend.",
+        ttsPlainText: "Hello there, friend.",
+      },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      // ElevenLabs on `eleven_v3` is in the allowlist, so expressive variant flows through.
+      expect(elevenSynthesize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "[warmly] Hello there, friend." }),
+      );
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("uses persona-merged provider config for initial expressive routing", async () => {
+    const elevenSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: {
+        sourceTextHandling: "preserve_expressive_tags",
+        expressiveTagsModels: ["eleven_v3"],
+      },
+      synthesize: elevenSynthesize,
+      resolveConfig: ({ rawConfig }) => {
+        const providers = (rawConfig?.providers as Record<string, unknown>) ?? {};
+        const elevenCfg = (providers.elevenlabs as Record<string, unknown>) ?? {};
+        return { modelId: elevenCfg.modelId ?? "eleven_multilingual_v2" };
+      },
+    });
+    installSpeechProviders([eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          providers: { elevenlabs: { modelId: "eleven_multilingual_v2" } },
+          persona: "alfred",
+          personas: {
+            alfred: {
+              provider: "elevenlabs",
+              providers: { elevenlabs: { modelId: "eleven_v3" } },
+            },
+          },
+          prefsPath: `/tmp/openclaw-tts-pra-persona-initial-routing.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata({ text: "hi" } satisfies ReplyPayload, {
+      ttsSourceText: "[warmly] hi",
+      ttsPlainText: "hi",
+    });
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+      expect(elevenSynthesize).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          text: "[warmly] hi",
+          providerConfig: expect.objectContaining({ modelId: "eleven_v3" }),
+        }),
+      );
+      expect(result.mediaUrl).toMatch(/voice-\d+\.ogg$/);
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("allows expressive fallback when active plain provider routes to empty text", async () => {
+    const plainSynthesize = vi.fn(async (request: SpeechSynthesisRequest) =>
+      synthesizeMock(request),
+    );
+    const elevenSynthesize = vi.fn(async (request: SpeechSynthesisRequest) =>
+      synthesizeMock(request),
+    );
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 1,
+    });
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([plain, eleven]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "mock",
+          prefsPath: `/tmp/openclaw-tts-pra-empty-primary-fallback-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata({ text: "[warmly][softly]" } satisfies ReplyPayload, {
+      ttsSourceText: "[warmly][softly]",
+      ttsPlainText: "",
+    });
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+
+      expect(plainSynthesize).not.toHaveBeenCalled();
+      expect(elevenSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "[warmly][softly]" }),
+      );
+      expect(result.mediaUrl).toMatch(/voice-\d+\.ogg$/);
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("preserves plain fallback text when expressive primary text is summarized", async () => {
+    const expressiveSynthesize = vi.fn(async () => {
+      throw new Error("expressive provider unavailable");
+    });
+    const plainSynthesize = vi.fn(async (request: SpeechSynthesisRequest) =>
+      synthesizeMock(request),
+    );
+    const expressive = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: expressiveSynthesize,
+      autoSelectOrder: 1,
+    });
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([expressive, plain]);
+    const prefsPath = "/tmp/openclaw-tts-summary-plain-fallback-test.json";
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "[warmly] long expressive reply" } satisfies ReplyPayload,
+      {
+        ttsSourceText: `[warmly] ${"expressive words ".repeat(10)}`,
+        ttsPlainText: "plain fallback text",
+      },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      writeFileSync(prefsPath, JSON.stringify({ tts: { maxLength: 100, summarize: true } }));
+
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+
+      expect(summarizeTextMock).toHaveBeenCalled();
+      expect(expressiveSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "[warmly] compact summary" }),
+      );
+      expect(plainSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "plain fallback text" }),
+      );
+      expect(result.mediaUrl).toMatch(/voice-\d+\.ogg$/);
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      rmSync(prefsPath, { force: true });
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("does not choose an unready provider for initial TTS variant selection", async () => {
+    const unavailableExpressive = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      isConfigured: () => false,
+      autoSelectOrder: 1,
+    });
+    const plainSynthesize = vi.fn(async (request: SpeechSynthesisRequest) =>
+      synthesizeMock(request),
+    );
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([unavailableExpressive, plain]);
+    const prefsPath = "/tmp/openclaw-tts-ready-initial-route-test.json";
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata(
+      { text: "[warmly] long expressive reply" } satisfies ReplyPayload,
+      {
+        ttsSourceText: `[warmly] ${"expressive words ".repeat(10)}`,
+        ttsPlainText: "plain fallback text",
+      },
+    );
+
+    let mediaDir: string | undefined;
+    try {
+      writeFileSync(prefsPath, JSON.stringify({ tts: { maxLength: 100, summarize: true } }));
+
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+
+      expect(summarizeTextMock).not.toHaveBeenCalled();
+      expect(plainSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "plain fallback text" }),
+      );
+      expect(result.mediaUrl).toMatch(/voice-\d+\.ogg$/);
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      rmSync(prefsPath, { force: true });
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("falls back from empty per-variant directive text to cleaned variant text", async () => {
+    const plainSynthesize = vi.fn(async (request: SpeechSynthesisRequest) =>
+      synthesizeMock(request),
+    );
+    installSpeechProviders([
+      createMockSpeechProvider("mock", {
+        synthesize: plainSynthesize,
+      }),
+    ]);
+    const cfg = createTtsConfig("openclaw-tts-empty-variant-directive-test");
+    const payload = setReplyPayloadMetadata({ text: "visible reply" } satisfies ReplyPayload, {
+      ttsPlainText: "[[tts:text]]   [[/tts:text]] plain fallback text",
+    });
+
+    let mediaDir: string | undefined;
+    try {
+      const result = await maybeApplyTtsToPayload({
+        payload,
+        cfg,
+        channel: "slack",
+        kind: "final",
+      });
+
+      expect(plainSynthesize).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "plain fallback text" }),
+      );
+      expect(result.mediaUrl).toMatch(/voice-\d+\.ogg$/);
+      mediaDir = result.mediaUrl ? path.dirname(result.mediaUrl) : undefined;
+    } finally {
+      if (mediaDir) {
+        rmSync(mediaDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("skips plain fallback providers when an explicit plain variant is empty", async () => {
+    const elevenSynthesize = vi.fn(async () => {
+      throw new Error("elevenlabs unavailable");
+    });
+    const plainSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+      autoSelectOrder: 1,
+    });
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([eleven, plain]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath: `/tmp/openclaw-tts-pra-empty-plain-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata({ text: "[warmly][softly]" } satisfies ReplyPayload, {
+      ttsSourceText: "[warmly][softly]",
+      ttsPlainText: "",
+    });
+
+    const result = await maybeApplyTtsToPayload({
+      payload,
+      cfg,
+      channel: "slack",
+      kind: "final",
+    });
+
+    expect(elevenSynthesize).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "[warmly][softly]" }),
+    );
+    expect(plainSynthesize).not.toHaveBeenCalled();
+    expect(result.mediaUrl).toBeUndefined();
+  });
+
+  it("applies the short-text gate to per-provider fallback variants", async () => {
+    const elevenSynthesize = vi.fn(async () => {
+      throw new Error("elevenlabs unavailable");
+    });
+    const plainSynthesize = vi.fn(synthesizeMock);
+    const eleven = createMockSpeechProvider("elevenlabs", {
+      capabilities: { sourceTextHandling: "preserve_expressive_tags" },
+      synthesize: elevenSynthesize,
+      autoSelectOrder: 1,
+    });
+    const plain = createMockSpeechProvider("mock", {
+      synthesize: plainSynthesize,
+      autoSelectOrder: 2,
+    });
+    installSpeechProviders([eleven, plain]);
+    const cfg: OpenClawConfig = {
+      messages: {
+        tts: {
+          enabled: true,
+          provider: "elevenlabs",
+          prefsPath: `/tmp/openclaw-tts-pra-short-plain-test.json`,
+        },
+      },
+    };
+    const payload = setReplyPayloadMetadata({ text: "hi" } satisfies ReplyPayload, {
+      ttsSourceText: "[warmly] hi",
+      ttsPlainText: "hi",
+    });
+
+    const result = await maybeApplyTtsToPayload({
+      payload,
+      cfg,
+      channel: "slack",
+      kind: "final",
+    });
+
+    expect(elevenSynthesize).toHaveBeenCalledWith(expect.objectContaining({ text: "[warmly] hi" }));
+    expect(plainSynthesize).not.toHaveBeenCalled();
+    expect(result.mediaUrl).toBeUndefined();
   });
 });
 

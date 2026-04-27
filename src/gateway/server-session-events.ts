@@ -55,6 +55,7 @@ function buildGatewaySessionSnapshot(params: {
     fastMode: sessionRow.fastMode,
     verboseLevel: sessionRow.verboseLevel,
     reasoningLevel: sessionRow.reasoningLevel,
+    emotionMode: sessionRow.emotionMode,
     elevatedLevel: sessionRow.elevatedLevel,
     sendPolicy: sessionRow.sendPolicy,
     systemSent: sessionRow.systemSent,
@@ -107,15 +108,18 @@ export function createTranscriptUpdateBroadcastHandler(params: {
     const messageSeq = entry?.sessionId
       ? readSessionMessages(entry.sessionId, storePath, entry.sessionFile).length
       : undefined;
+    const sessionRow = loadGatewaySessionRow(sessionKey);
     const sessionSnapshot = buildGatewaySessionSnapshot({
-      sessionRow: loadGatewaySessionRow(sessionKey),
+      sessionRow,
       includeSession: true,
     });
     const rawMessage = attachOpenClawTranscriptMeta(update.message, {
       ...(typeof update.messageId === "string" ? { id: update.messageId } : {}),
       ...(typeof messageSeq === "number" ? { seq: messageSeq } : {}),
     });
-    const message = projectChatDisplayMessage(rawMessage);
+    const message = projectChatDisplayMessage(rawMessage, {
+      emotionMode: sessionRow?.emotionMode ?? "off",
+    });
     if (message) {
       params.broadcastToConnIds(
         "session.message",
