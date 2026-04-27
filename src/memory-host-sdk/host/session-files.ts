@@ -9,7 +9,10 @@ import { HEARTBEAT_TOKEN, isSilentReplyPayloadText } from "../../auto-reply/toke
 import {
   isCompactionCheckpointTranscriptFileName,
   isSessionArchiveArtifactName,
+  isTrajectoryRuntimeArtifactName,
   isUsageCountedSessionTranscriptFileName,
+  parseSessionArchiveTimestamp,
+  parseUsageCountedSessionIdFromFileName,
 } from "../../config/sessions/artifacts.js";
 import { resolveSessionTranscriptsDirForAgent } from "../../config/sessions/paths.js";
 import { isExecCompletionEvent } from "../../infra/heartbeat-events-filter.js";
@@ -53,6 +56,32 @@ export type BuildSessionEntryOptions = {
 export type SessionTranscriptClassification = {
   dreamingNarrativeTranscriptPaths: ReadonlySet<string>;
   cronRunTranscriptPaths: ReadonlySet<string>;
+  /**
+   * Session IDs of dreaming-narrative sessions, used to classify rotated
+   * (`*.jsonl.deleted.<ts>`, `*.jsonl.reset.<ts>`, `*.trajectory.jsonl[.deleted.<ts>]`)
+   * transcript artifacts whose absolute path no longer matches the live
+   * `sessionFile` recorded in sessions.json.
+   */
+  dreamingNarrativeSessionIds: ReadonlySet<string>;
+  /**
+   * Session IDs of cron-run sessions, used to classify rotated transcripts
+   * (see dreamingNarrativeSessionIds for the same rationale). Fixes #72611
+   * where isolated cron transcripts leaked into the dreaming session corpus
+   * after the live transcript was rotated to `*.jsonl.deleted.<ts>`.
+   */
+  cronRunSessionIds: ReadonlySet<string>;
+  /**
+   * Reverse lookup: normalized transcript path → owning session key. Filled
+   * for every entry in sessions.json; consumers can resolve the session key
+   * for a live (non-rotated) transcript by looking it up directly.
+   */
+  transcriptPathToSessionKey: ReadonlyMap<string, string>;
+  /**
+   * Reverse lookup: session id → owning session key. Used to recover the
+   * session key for rotated transcripts whose live path is no longer present
+   * in transcriptPathToSessionKey.
+   */
+  sessionIdToSessionKey: ReadonlyMap<string, string>;
 };
 
 type SessionTranscriptStoreEntry = {
@@ -175,22 +204,175 @@ export function loadSessionTranscriptClassificationForSessionsDir(
   const store = readSessionTranscriptClassificationStore(storePath);
   const dreamingTranscriptPaths = new Set<string>();
   const cronRunTranscriptPaths = new Set<string>();
+  const dreamingNarrativeSessionIds = new Set<string>();
+  const cronRunSessionIds = new Set<string>();
+  const transcriptPathToSessionKey = new Map<string, string>();
+  const sessionIdToSessionKey = new Map<string, string>();
   for (const [sessionKey, entry] of Object.entries(store)) {
     const transcriptPath = resolveSessionStoreTranscriptPath(sessionsDir, entry);
-    if (!transcriptPath) {
-      continue;
+    const sessionId = readSessionStoreSessionId(entry);
+    if (transcriptPath) {
+      transcriptPathToSessionKey.set(transcriptPath, sessionKey);
+    }
+    if (sessionId) {
+      sessionIdToSessionKey.set(sessionId, sessionKey);
     }
     if (isDreamingNarrativeSessionStoreKey(sessionKey)) {
-      dreamingTranscriptPaths.add(transcriptPath);
+      if (transcriptPath) {
+        dreamingTranscriptPaths.add(transcriptPath);
+      }
+      if (sessionId) {
+        dreamingNarrativeSessionIds.add(sessionId);
+      }
     }
     if (isCronRunSessionKey(sessionKey)) {
-      cronRunTranscriptPaths.add(transcriptPath);
+      if (transcriptPath) {
+        cronRunTranscriptPaths.add(transcriptPath);
+      }
+      if (sessionId) {
+        cronRunSessionIds.add(sessionId);
+      }
     }
   }
   return {
     dreamingNarrativeTranscriptPaths: dreamingTranscriptPaths,
     cronRunTranscriptPaths,
+    dreamingNarrativeSessionIds,
+    cronRunSessionIds,
+    transcriptPathToSessionKey,
+    sessionIdToSessionKey,
   };
+}
+
+/**
+ * Resolve the session key (e.g. `agent:main:cron:<cronJobId>`) for a given
+ * absolute transcript path. Returns null when the path is unknown to
+ * sessions.json (orphaned files, corrupted store, etc.).
+ *
+ * Tries the direct path lookup first; falls back to extracting the session id
+ * from the file name and looking that up, which lets rotated transcripts
+ * (`*.jsonl.deleted.<ts>` etc.) still resolve to their owning session.
+ */
+export function lookupSessionKeyForTranscriptPath(
+  classification: SessionTranscriptClassification,
+  absPath: string,
+): string | null {
+  const direct = classification.transcriptPathToSessionKey.get(normalizeComparablePath(absPath));
+  if (direct) {
+    return direct;
+  }
+  const sessionId = extractSessionIdFromTranscriptFileName(path.basename(absPath));
+  if (!sessionId) {
+    return null;
+  }
+  return classification.sessionIdToSessionKey.get(sessionId) ?? null;
+}
+
+function readSessionStoreSessionId(entry: { sessionId?: unknown } | undefined): string | null {
+  if (!entry || typeof entry.sessionId !== "string") {
+    return null;
+  }
+  const trimmed = entry.sessionId.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+// Bounds for a "plausible" session id parsed from a transcript file name.
+// Real sessions are UUID v4 (36 chars) or UUID + a `-topic-<id>` suffix
+// (typically <60 chars); 128 is comfortably above that. The character set
+// matches what session-store entries actually emit (alnum + `_` + `-`).
+//
+// Defense-in-depth against CWE-639 (insecure direct object reference): a
+// stricter parser cannot fully prevent `<victimSessionId>.jsonl.deleted.<ts>`
+// confusion when an attacker who can write into `sessionsDir` reuses a known
+// session id, but it does block injection of arbitrary metadata characters
+// (path separators, control bytes, NULs, very long stems) that would
+// otherwise pass through to map keys, log lines, and downstream comparisons.
+const PLAUSIBLE_SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+function isPlausibleSessionId(candidate: string): boolean {
+  return PLAUSIBLE_SESSION_ID_RE.test(candidate);
+}
+
+/**
+ * Extract the canonical session id from a transcript file name, including
+ * rotated artifacts. Handles:
+ *   - `<sessionId>.jsonl`
+ *   - `<sessionId>.jsonl.deleted.<ts>` / `<sessionId>.jsonl.reset.<ts>`
+ *   - `<sessionId>.trajectory.jsonl` (live trajectory runtime artifact)
+ *   - `<sessionId>.trajectory.jsonl.deleted.<ts>` / `.reset.<ts>` (rotated)
+ *
+ * Returns null when the file name does not match any of those shapes
+ * (compaction checkpoints, sessions.json, archive backups, etc.) or when
+ * the extracted stem is not a plausible session id (alnum + `_-`, ≤128
+ * chars). Callers may further constrain the result by checking it
+ * against the live `sessionIdToSessionKey` / `cronRunSessionIds` sets —
+ * those membership checks are required for any classification side
+ * effect, since a plausible format alone does not prove provenance.
+ */
+export function extractSessionIdFromTranscriptFileName(fileName: string): string | null {
+  const trimmed = fileName.trim();
+  if (!trimmed) {
+    return null;
+  }
+  // Trajectory artifacts have to be matched before the usage-counted check
+  // because `<id>.trajectory.jsonl.deleted.<ts>` *also* satisfies
+  // `isUsageCountedSessionTranscriptFileName`'s archive-suffix branch — but
+  // `parseUsageCountedSessionIdFromFileName` would then return
+  // `<id>.trajectory`, leaving the `.trajectory` segment fused onto the
+  // session id (and the plausible-id regex would reject it for containing
+  // a `.`). Strip the trajectory shape first, fall through to the regular
+  // primary/rotated `.jsonl[.{deleted|reset}.<ts>]` path otherwise.
+  let base: string | null = null;
+  if (isTrajectoryRuntimeArtifactName(trimmed)) {
+    base = trimmed.slice(0, -".trajectory.jsonl".length);
+  } else {
+    for (const reason of ["reset", "deleted"] as const) {
+      const marker = `.trajectory.jsonl.${reason}.`;
+      const index = trimmed.lastIndexOf(marker);
+      if (index > 0 && parseSessionArchiveTimestamp(trimmed, reason) !== null) {
+        base = trimmed.slice(0, index);
+        break;
+      }
+    }
+    if (!base && isUsageCountedSessionTranscriptFileName(trimmed)) {
+      base = parseUsageCountedSessionIdFromFileName(trimmed);
+    }
+  }
+  if (!base) {
+    return null;
+  }
+  return isPlausibleSessionId(base) ? base : null;
+}
+
+/**
+ * Check whether an absolute transcript path belongs to a cron-run session.
+ *
+ * Looks up the live `sessionFile` path in the classification first. When the
+ * file has been rotated to `*.jsonl.deleted.<ts>` (or `.trajectory.jsonl.*`)
+ * the live path no longer matches, so we fall back to extracting the session
+ * id from the file name and looking it up in the classification's session-id
+ * set. Fixes #72611.
+ */
+export function isCronRunTranscriptPath(
+  classification: SessionTranscriptClassification,
+  absPath: string,
+): boolean {
+  if (classification.cronRunTranscriptPaths.has(normalizeComparablePath(absPath))) {
+    return true;
+  }
+  const sessionId = extractSessionIdFromTranscriptFileName(path.basename(absPath));
+  return sessionId !== null && classification.cronRunSessionIds.has(sessionId);
+}
+
+export function isDreamingNarrativeTranscriptPath(
+  classification: SessionTranscriptClassification,
+  absPath: string,
+): boolean {
+  if (classification.dreamingNarrativeTranscriptPaths.has(normalizeComparablePath(absPath))) {
+    return true;
+  }
+  const sessionId = extractSessionIdFromTranscriptFileName(path.basename(absPath));
+  return sessionId !== null && classification.dreamingNarrativeSessionIds.has(sessionId);
 }
 
 function readSessionTranscriptClassificationStore(
