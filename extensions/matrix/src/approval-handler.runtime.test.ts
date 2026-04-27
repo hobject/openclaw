@@ -68,8 +68,10 @@ describe("matrixApprovalNativeRuntime", () => {
           reactMessage,
         },
       },
+      plannedTarget: {} as never,
       request: {} as never,
       approvalKind: "exec",
+      view: {} as never,
       preparedTarget: {
         to: "room:!room:example.org",
         roomId: "!room:example.org",
@@ -214,8 +216,10 @@ describe("matrixApprovalNativeRuntime", () => {
           reactMessage,
         },
       },
+      plannedTarget: {} as never,
       request: {} as never,
       approvalKind: "exec",
+      view: {} as never,
       preparedTarget: {
         to: "room:!room:example.org",
         roomId: "!room:example.org",
