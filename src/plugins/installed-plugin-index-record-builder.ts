@@ -37,6 +37,7 @@ function hasRuntimeContractSurface(record: PluginManifestRecord): boolean {
     record.contracts?.speechProviders?.length ||
     record.contracts?.mediaUnderstandingProviders?.length ||
     record.contracts?.documentExtractors?.length ||
+    record.contracts?.secretProviders?.length ||
     record.contracts?.imageGenerationProviders?.length ||
     record.contracts?.videoGenerationProviders?.length ||
     record.contracts?.musicGenerationProviders?.length ||

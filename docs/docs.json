@@ -1164,6 +1164,8 @@
                   "plugins/voice-call",
                   "plugins/memory-wiki",
                   "plugins/message-presentation",
+                  "plugins/secrets-gcp",
+                  "plugins/secrets-keyring",
                   "plugins/skill-workshop",
                   "plugins/zalouser",
                   {
