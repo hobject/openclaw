@@ -18,6 +18,7 @@ export {
 } from "./workspace-default.js";
 export const DEFAULT_AGENTS_FILENAME = "AGENTS.md";
 export const DEFAULT_SOUL_FILENAME = "SOUL.md";
+export const DEFAULT_VOICE_FILENAME = "voice.md";
 export const DEFAULT_TOOLS_FILENAME = "TOOLS.md";
 export const DEFAULT_IDENTITY_FILENAME = "IDENTITY.md";
 export const DEFAULT_USER_FILENAME = "USER.md";
@@ -130,6 +131,7 @@ async function loadTemplate(name: string): Promise<string> {
 export type WorkspaceBootstrapFileName =
   | typeof DEFAULT_AGENTS_FILENAME
   | typeof DEFAULT_SOUL_FILENAME
+  | typeof DEFAULT_VOICE_FILENAME
   | typeof DEFAULT_TOOLS_FILENAME
   | typeof DEFAULT_IDENTITY_FILENAME
   | typeof DEFAULT_USER_FILENAME
@@ -166,6 +168,7 @@ type WorkspaceSetupState = {
 const VALID_BOOTSTRAP_NAMES: ReadonlySet<string> = new Set([
   DEFAULT_AGENTS_FILENAME,
   DEFAULT_SOUL_FILENAME,
+  DEFAULT_VOICE_FILENAME,
   DEFAULT_TOOLS_FILENAME,
   DEFAULT_IDENTITY_FILENAME,
   DEFAULT_USER_FILENAME,
@@ -471,6 +474,7 @@ export async function ensureAgentWorkspace(params?: {
   dir: string;
   agentsPath?: string;
   soulPath?: string;
+  voicePath?: string;
   toolsPath?: string;
   identityPath?: string;
   userPath?: string;
@@ -488,6 +492,7 @@ export async function ensureAgentWorkspace(params?: {
 
   const agentsPath = path.join(dir, DEFAULT_AGENTS_FILENAME);
   const soulPath = path.join(dir, DEFAULT_SOUL_FILENAME);
+  const voicePath = path.join(dir, DEFAULT_VOICE_FILENAME);
   const toolsPath = path.join(dir, DEFAULT_TOOLS_FILENAME);
   const identityPath = path.join(dir, DEFAULT_IDENTITY_FILENAME);
   const userPath = path.join(dir, DEFAULT_USER_FILENAME);
@@ -496,7 +501,15 @@ export async function ensureAgentWorkspace(params?: {
   const statePath = resolveWorkspaceStatePath(dir);
 
   const isBrandNewWorkspace = await (async () => {
-    const templatePaths = [agentsPath, soulPath, toolsPath, identityPath, userPath, heartbeatPath];
+    const templatePaths = [
+      agentsPath,
+      soulPath,
+      voicePath,
+      toolsPath,
+      identityPath,
+      userPath,
+      heartbeatPath,
+    ];
     const userContentPaths = [path.join(dir, "memory"), path.join(dir, ".git")];
     const paths = [...templatePaths, ...userContentPaths];
     const existing = await Promise.all(
@@ -521,6 +534,10 @@ export async function ensureAgentWorkspace(params?: {
   const heartbeatTemplate = await loadTemplate(DEFAULT_HEARTBEAT_FILENAME);
   await writeFileIfMissing(agentsPath, agentsTemplate);
   await writeFileIfMissing(soulPath, soulTemplate);
+  if (isBrandNewWorkspace) {
+    const voiceTemplate = await loadTemplate(DEFAULT_VOICE_FILENAME);
+    await writeFileIfMissing(voicePath, voiceTemplate);
+  }
   await writeFileIfMissing(toolsPath, toolsTemplate);
   const identityPathCreated = await writeFileIfMissing(identityPath, identityTemplate);
   await writeFileIfMissing(userPath, userTemplate);
@@ -590,6 +607,7 @@ export async function ensureAgentWorkspace(params?: {
     dir,
     agentsPath,
     soulPath,
+    voicePath,
     toolsPath,
     identityPath,
     userPath,
@@ -639,6 +657,20 @@ export async function loadWorkspaceBootstrapFiles(dir: string): Promise<Workspac
       filePath: path.join(resolvedDir, DEFAULT_MEMORY_FILENAME),
     },
   ];
+
+  // PR-C: splice voice.md into the bootstrap entries when present. Workspace
+  // setup creates a default for new installs; absence remains silent for legacy
+  // or intentionally minimal workspaces.
+  const voicePath = path.join(resolvedDir, DEFAULT_VOICE_FILENAME);
+  try {
+    await fs.access(voicePath);
+    entries.splice(2, 0, {
+      name: DEFAULT_VOICE_FILENAME,
+      filePath: voicePath,
+    });
+  } catch {
+    // voice.md is optional.
+  }
 
   const result: WorkspaceBootstrapFile[] = [];
   for (const entry of entries) {

@@ -20,7 +20,10 @@ export type TtsAttemptReasonCode =
   | "not_configured"
   | "unsupported_for_telephony"
   | "timeout"
-  | "provider_error";
+  | "provider_error"
+  | "empty_speech_text"
+  | "speech_text_too_short"
+  | "speech_text_too_long";
 
 export type TtsProviderAttempt = {
   provider: string;
@@ -78,6 +81,8 @@ export type TtsRequestParams = {
   prefsPath?: string;
   channel?: string;
   overrides?: TtsDirectiveOverrides;
+  resolveText?: (provider: TtsProvider, providerConfig?: SpeechProviderConfig) => string;
+  minTextLength?: number;
   disableFallback?: boolean;
   timeoutMs?: number;
   agentId?: string;
