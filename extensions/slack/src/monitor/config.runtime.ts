@@ -1,9 +1,12 @@
 export { getRuntimeConfig } from "openclaw/plugin-sdk/runtime-config-snapshot";
 export { isDangerousNameMatchingEnabled } from "openclaw/plugin-sdk/dangerous-name-runtime";
 export {
+  evaluateSessionFreshness,
   readSessionUpdatedAt,
   recordSessionMetaFromInbound,
+  resolveChannelResetConfig,
   resolveSessionKey,
+  resolveSessionResetPolicy,
   resolveStorePath,
   updateLastRoute,
 } from "openclaw/plugin-sdk/session-store-runtime";

@@ -1,5 +1,6 @@
 import { formatInboundEnvelope } from "openclaw/plugin-sdk/channel-inbound";
 import type { ContextVisibilityMode } from "openclaw/plugin-sdk/config-types";
+import type { OpenClawConfig } from "openclaw/plugin-sdk/config-types";
 import { logVerbose } from "openclaw/plugin-sdk/runtime-env";
 import {
   filterSupplementalContextItems,
@@ -8,7 +9,12 @@ import {
 import type { ResolvedSlackAccount } from "../../accounts.js";
 import type { SlackMessageEvent } from "../../types.js";
 import { resolveSlackAllowListMatch } from "../allow-list.js";
-import { readSessionUpdatedAt } from "../config.runtime.js";
+import {
+  evaluateSessionFreshness,
+  readSessionUpdatedAt,
+  resolveChannelResetConfig,
+  resolveSessionResetPolicy,
+} from "../config.runtime.js";
 import type { SlackMonitorContext } from "../context.js";
 import type { SlackMediaResult } from "../media-types.js";
 import { resolveSlackThreadHistory, type SlackThreadStarter } from "../thread.js";
@@ -67,6 +73,8 @@ export async function resolveSlackThreadContextData(params: {
     typeof import("openclaw/plugin-sdk/channel-inbound").resolveEnvelopeFormatOptions
   >;
   effectiveDirectMedia: SlackMediaResult[] | null;
+  cfg?: OpenClawConfig;
+  now?: number;
 }): Promise<SlackThreadContextData> {
   const isCurrentBotAuthor = (author: { userId?: string; botId?: string }): boolean =>
     Boolean(
@@ -154,7 +162,26 @@ export async function resolveSlackThreadContextData(params: {
     sessionKey: params.sessionKey,
   });
 
-  if (threadInitialHistoryLimit > 0 && !threadSessionPreviousTimestamp) {
+  // A non-null timestamp from a stale (past daily-reset / past idle window) session
+  // must be treated the same as no timestamp — the session was effectively reset, so
+  // the agent will see an empty transcript and needs thread history loaded again.
+  // Without this check, the bot replies blind on the first message after a reset (#33507).
+  const isEffectivelyNewSession =
+    !threadSessionPreviousTimestamp ||
+    !evaluateSessionFreshness({
+      updatedAt: threadSessionPreviousTimestamp,
+      now: params.now ?? Date.now(),
+      policy: resolveSessionResetPolicy({
+        sessionCfg: params.cfg?.session,
+        resetType: "thread",
+        resetOverride: resolveChannelResetConfig({
+          sessionCfg: params.cfg?.session,
+          channel: "slack",
+        }),
+      }),
+    }).fresh;
+
+  if (threadInitialHistoryLimit > 0 && isEffectivelyNewSession) {
     const threadHistory = await resolveSlackThreadHistory({
       channelId: params.message.channel,
       threadTs: params.threadTs,
