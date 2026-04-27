@@ -10,9 +10,11 @@ const mocks = vi.hoisted(() => ({
   modelsAuthLoginCommand: vi.fn().mockResolvedValue(undefined),
   modelsAuthPasteTokenCommand: vi.fn().mockResolvedValue(undefined),
   modelsAuthSetupTokenCommand: vi.fn().mockResolvedValue(undefined),
+  githubCopilotLoginCommand: vi.fn().mockResolvedValue(undefined),
 }));
 
 const {
+  githubCopilotLoginCommand,
   modelsAuthAddCommand,
   modelsAuthLoginCommand,
   modelsAuthPasteTokenCommand,
@@ -21,11 +23,13 @@ const {
 } = mocks;
 
 vi.mock("../commands/models.js", () => ({
+  githubCopilotLoginCommand: mocks.githubCopilotLoginCommand,
   modelsStatusCommand: mocks.modelsStatusCommand,
   modelsAliasesAddCommand: mocks.noopAsync,
   modelsAliasesListCommand: mocks.noopAsync,
   modelsAliasesRemoveCommand: mocks.noopAsync,
   modelsAuthAddCommand: mocks.noopAsync,
+  modelsAuthCleanCommand: mocks.noopAsync,
   modelsAuthLoginCommand: mocks.modelsAuthLoginCommand,
   modelsAuthOrderClearCommand: mocks.noopAsync,
   modelsAuthOrderGetCommand: mocks.noopAsync,
@@ -95,6 +99,7 @@ vi.mock("../commands/models/set-image.js", () => ({
 
 describe("models cli", () => {
   beforeEach(() => {
+    githubCopilotLoginCommand.mockClear();
     modelsAuthAddCommand.mockClear();
     modelsAuthLoginCommand.mockClear();
     modelsAuthPasteTokenCommand.mockClear();
@@ -131,16 +136,12 @@ describe("models cli", () => {
       { from: "user" },
     );
 
-    expect(modelsAuthLoginCommand).toHaveBeenCalledTimes(1);
-    expect(modelsAuthLoginCommand).toHaveBeenCalledWith(
-      expect.objectContaining({
-        provider: "github-copilot",
-        method: "device",
-        yes: true,
-        agent: "poe",
-      }),
+    expect(githubCopilotLoginCommand).toHaveBeenCalledTimes(1);
+    expect(githubCopilotLoginCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ yes: true, agent: "poe" }),
       expect.any(Object),
     );
+    expect(modelsAuthLoginCommand).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -182,13 +183,37 @@ describe("models cli", () => {
     {
       label: "login-github-copilot",
       args: ["models", "auth", "--agent", "poe", "login-github-copilot", "--yes"],
-      command: modelsAuthLoginCommand,
-      expected: { agent: "poe", provider: "github-copilot", method: "device", yes: true },
+      command: githubCopilotLoginCommand,
+      expected: { agent: "poe", yes: true },
     },
   ])("passes parent --agent to models auth $label", async ({ args, command, expected }) => {
     await runModelsCommand(args);
 
     expect(command).toHaveBeenCalledWith(expect.objectContaining(expected), expect.any(Object));
+  });
+
+  it("rejects invalid --profile-id for paste-token", async () => {
+    await expect(
+      runModelsCommand([
+        "models",
+        "auth",
+        "paste-token",
+        "--provider",
+        "anthropic",
+        "--profile-id",
+        "bad id",
+      ]),
+    ).rejects.toThrow(/process\.exit unexpectedly called with "1"/);
+
+    expect(modelsAuthPasteTokenCommand).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid --profile-id for login-github-copilot", async () => {
+    await expect(
+      runModelsCommand(["models", "auth", "login-github-copilot", "--profile-id", "__proto__"]),
+    ).rejects.toThrow(/process\.exit unexpectedly called with "1"/);
+
+    expect(githubCopilotLoginCommand).not.toHaveBeenCalled();
   });
 
   it("shows help for models auth without error exit", async () => {
