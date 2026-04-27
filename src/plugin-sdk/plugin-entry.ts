@@ -81,6 +81,7 @@ import type {
   SpeechProviderPlugin,
   PluginCommandContext,
   PluginCommandResult,
+  PluginStatusProvider,
 } from "../plugins/types.js";
 import { createCachedLazyValueGetter } from "./lazy-value.js";
 
@@ -96,6 +97,7 @@ export type {
   MigrationProviderPlugin,
   MigrationSummary,
   OpenClawPluginApi,
+  PluginStatusProvider,
   OpenClawPluginNodeHostCommand,
   OpenClawPluginReloadRegistration,
   OpenClawPluginSecurityAuditCollector,
