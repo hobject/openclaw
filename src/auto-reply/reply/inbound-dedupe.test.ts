@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { importFreshModule } from "../../../test/helpers/import-fresh.js";
 import type { MsgContext } from "../templating.js";
-import { resetInboundDedupe } from "./inbound-dedupe.js";
+import { resetInboundDedupe, shouldSkipDuplicateInbound } from "./inbound-dedupe.js";
 
 const sharedInboundContext: MsgContext = {
   Provider: "discord",
@@ -100,5 +100,37 @@ describe("inbound dedupe", () => {
       inboundA.resetInboundDedupe();
       inboundB.resetInboundDedupe();
     }
+  });
+
+  it("dedupes retries without provider message ids by content and timestamp", () => {
+    const first = {
+      ...sharedInboundContext,
+      MessageSid: undefined,
+      Body: "hello from webchat",
+      Timestamp: 1777207291784,
+    };
+    const retry = {
+      ...first,
+      BodyForAgent: "Sender metadata\n\nhello from webchat",
+    };
+
+    expect(shouldSkipDuplicateInbound(first)).toBe(false);
+    expect(shouldSkipDuplicateInbound(retry)).toBe(true);
+  });
+
+  it("does not collapse distinct same-body messages with different timestamps", () => {
+    const first = {
+      ...sharedInboundContext,
+      MessageSid: undefined,
+      Body: "repeatable text",
+      Timestamp: 1777207291784,
+    };
+    const later = {
+      ...first,
+      Timestamp: 1777207299999,
+    };
+
+    expect(shouldSkipDuplicateInbound(first)).toBe(false);
+    expect(shouldSkipDuplicateInbound(later)).toBe(false);
   });
 });
