@@ -31,6 +31,9 @@ export async function startGatewayTailscaleExposure(params: {
           params.logTailscale.info(
             `serve skipped: preserving externally configured Tailscale Funnel for port ${params.port}${resetSuffix}`,
           );
+          // Skip the resetOnExit teardown deliberately: the Funnel route is
+          // owned by an external operator, so we must not run
+          // disableTailscaleServe on shutdown either.
           return null;
         }
       }
