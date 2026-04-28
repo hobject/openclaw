@@ -84,6 +84,89 @@ describe("probeGatewayStatus", () => {
     });
   });
 
+  it("uses a bounded local status RPC fallback when the default probe times out", async () => {
+    callGatewayMock.mockReset();
+    probeGatewayMock.mockReset();
+    probeGatewayMock.mockResolvedValueOnce({
+      ok: false,
+      error: "timeout",
+      close: null,
+      auth: {
+        role: null,
+        scopes: [],
+        capability: "unknown",
+      },
+    });
+    callGatewayMock.mockResolvedValueOnce({ status: "ok" });
+
+    const result = await probeGatewayStatus({
+      url: "wss://127.0.0.1:19191",
+      token: "temp-token",
+      tlsFingerprint: "abc123",
+      timeoutMs: 5_000,
+      json: true,
+      configPath: "/tmp/openclaw-daemon/openclaw.json",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      kind: "connect",
+      capability: "read_only",
+      auth: {
+        role: null,
+        scopes: [],
+        capability: "read_only",
+      },
+    });
+    expect(callGatewayMock).toHaveBeenCalledWith({
+      url: "wss://127.0.0.1:19191",
+      token: "temp-token",
+      password: undefined,
+      tlsFingerprint: "abc123",
+      method: "status",
+      timeoutMs: 1000,
+      mode: "backend",
+      clientName: "gateway-client",
+      deviceIdentity: null,
+      configPath: "/tmp/openclaw-daemon/openclaw.json",
+    });
+  });
+
+  it("does not send shared credentials on unpinned local status RPC fallback", async () => {
+    callGatewayMock.mockReset();
+    probeGatewayMock.mockReset();
+    probeGatewayMock.mockResolvedValueOnce({
+      ok: false,
+      error: "timeout",
+      close: null,
+      auth: {
+        role: null,
+        scopes: [],
+        capability: "unknown",
+      },
+    });
+
+    const result = await probeGatewayStatus({
+      url: "ws://127.0.0.1:19191",
+      token: "temp-token",
+      timeoutMs: 5_000,
+      json: true,
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      kind: "connect",
+      capability: "unknown",
+      auth: {
+        role: null,
+        scopes: [],
+        capability: "unknown",
+      },
+      error: "timeout",
+    });
+    expect(callGatewayMock).not.toHaveBeenCalled();
+  });
+
   it("uses a real status RPC when requireRpc is enabled", async () => {
     callGatewayMock.mockReset();
     probeGatewayMock.mockReset();
