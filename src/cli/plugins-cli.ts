@@ -134,6 +134,10 @@ function formatRegistryState(state: "missing" | "fresh" | "stale"): string {
   return theme.warn(state);
 }
 
+function isPromptInputClosedError(error: unknown): boolean {
+  return error instanceof Error && error.name === "PromptInputClosedError";
+}
+
 export function registerPluginsCli(program: Command) {
   const plugins = program
     .command("plugins")
@@ -730,7 +734,18 @@ export function registerPluginsCli(program: Command) {
       }
 
       if (!opts.force) {
-        const confirmed = await promptYesNo(`Uninstall plugin "${pluginId}"?`);
+        let confirmed: boolean;
+        try {
+          confirmed = await promptYesNo(`Uninstall plugin "${pluginId}"?`);
+        } catch (error) {
+          if (isPromptInputClosedError(error)) {
+            defaultRuntime.error(
+              "Error: plugins uninstall requires confirmation input. Re-run in an interactive TTY or pass --force.",
+            );
+            return defaultRuntime.exit(1);
+          }
+          throw error;
+        }
         if (!confirmed) {
           defaultRuntime.log("Cancelled.");
           return;
