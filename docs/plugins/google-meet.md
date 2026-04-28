@@ -911,7 +911,8 @@ Defaults:
   and writing to CoreAudio `BlackHole 2ch`
 - `chrome.bargeInInputCommand`: optional local microphone command that writes
   signed 16-bit little-endian mono PCM for human barge-in detection while
-  assistant playback is active
+  assistant playback is active. This currently applies to the Gateway-hosted
+  `chrome` command-pair bridge.
 - `chrome.bargeInRmsThreshold: 650`: RMS level that counts as a human
   interruption on `chrome.bargeInInputCommand`
 - `chrome.bargeInPeakThreshold: 2500`: peak level that counts as a human
@@ -1386,6 +1387,9 @@ With the command-pair Chrome bridge, `chrome.bargeInInputCommand` can listen to 
 separate local microphone and clear assistant playback when the human starts
 talking. This keeps human speech ahead of assistant output even when the shared
 BlackHole loopback input is temporarily suppressed during assistant playback.
+Like `chrome.audioInputCommand` and `chrome.audioOutputCommand`, it is an
+operator-configured local command. Use an explicit trusted command path or
+argument list, and do not point it at scripts from untrusted locations.
 
 `googlemeet speak` triggers the active realtime audio bridge for a Chrome
 session. `googlemeet leave` stops that bridge. For Twilio sessions delegated
