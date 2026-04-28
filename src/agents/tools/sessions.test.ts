@@ -69,7 +69,7 @@ async function loadFreshSessionsToolModulesForTest() {
       ...actual,
       getRuntimeConfig: () => loadConfigMock() as OpenClawConfig,
     };
-  }));
+  });
   ({ createSessionsListTool } = await import("./sessions-list-tool.js"));
   ({ createSessionsSendTool } = await import("./sessions-send-tool.js"));
   ({ resolveAnnounceTarget } = await import("./sessions-announce-target.js"));

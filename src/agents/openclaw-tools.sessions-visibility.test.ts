@@ -34,7 +34,7 @@ async function loadFreshOpenClawToolsModuleForTest() {
     const actual = await importOriginal<typeof import("../config/config.js")>();
     return {
       ...actual,
-      loadConfig: () => mockConfig,
+      getRuntimeConfig: () => mockConfig,
       resolveGatewayPort: () => 18789,
     };
   });

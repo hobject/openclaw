@@ -247,7 +247,10 @@ export function createSessionVisibilityChecker(params: {
       return { allowed: true };
     }
 
-    if (params.visibility === "self" && targetSessionKey !== effectiveRequesterVisibilitySessionKey) {
+    if (
+      params.visibility === "self" &&
+      targetSessionKey !== effectiveRequesterVisibilitySessionKey
+    ) {
       return {
         allowed: false,
         status: "forbidden",
