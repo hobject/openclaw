@@ -549,7 +549,7 @@ class OpenAIRealtimeVoiceBridge implements RealtimeVoiceBridge {
     }
   }
 
-  private handleBargeIn(): void {
+  handleBargeIn(): void {
     if (this.markQueue.length > 0 && this.responseStartTimestamp !== null) {
       const elapsedMs = this.latestMediaTimestamp - this.responseStartTimestamp;
       if (this.lastAssistantItemId) {
