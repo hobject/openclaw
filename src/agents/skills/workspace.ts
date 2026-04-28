@@ -629,8 +629,14 @@ function loadSkillEntries(
   return skillEntries;
 }
 
-function escapeXml(str: string): string {
+function sanitizeSkillName(str: string): string {
   return str
+    .replace(/[\x00-\x1f\x7f]/g, "") // strip control characters (newlines, tabs, etc.)
+    .replace(/`/g, "");               // strip backticks to prevent markdown injection
+}
+
+function escapeXml(str: string): string {
+  return sanitizeSkillName(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
