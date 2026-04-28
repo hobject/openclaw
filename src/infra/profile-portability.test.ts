@@ -1,0 +1,499 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import * as tar from "tar";
+import { afterEach, describe, expect, it } from "vitest";
+import { resetConfigRuntimeState } from "../config/config.js";
+import { createTempHomeEnv, type TempHomeEnv } from "../test-utils/temp-home.js";
+import {
+  buildSafeProfileConfig,
+  createProfileArchive,
+  importProfileArchive,
+} from "./profile-portability.js";
+
+async function readArchiveEntries(archivePath: string): Promise<string[]> {
+  const entries: string[] = [];
+  await tar.t({
+    file: archivePath,
+    gzip: true,
+    onentry: (entry) => {
+      entries.push(entry.path);
+    },
+  });
+  return entries;
+}
+
+async function readArchiveManifest(archivePath: string): Promise<{
+  configPaths: string[];
+  assets: Array<{ kind: string; archivePath: string; relativePath?: string }>;
+}> {
+  const manifest = await readArchiveEntry(archivePath, "/manifest.json");
+  return JSON.parse(manifest) as {
+    configPaths: string[];
+    assets: Array<{ kind: string; archivePath: string; relativePath?: string }>;
+  };
+}
+
+async function readArchiveEntry(archivePath: string, entrySuffix: string): Promise<string> {
+  let manifest = "";
+  await tar.t({
+    file: archivePath,
+    gzip: true,
+    onentry: (entry) => {
+      if (!entry.path.endsWith(entrySuffix)) {
+        entry.resume();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      entry.on("data", (chunk: Buffer | string) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      entry.on("end", () => {
+        manifest = Buffer.concat(chunks).toString("utf8");
+      });
+    },
+  });
+  return manifest;
+}
+
+async function writeJson(pathname: string, value: unknown): Promise<void> {
+  await fs.mkdir(path.dirname(pathname), { recursive: true });
+  await fs.writeFile(pathname, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+async function writeProfileArchiveFixture(
+  archivePath: string,
+  entries: Record<string, string>,
+): Promise<void> {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-archive-"));
+  try {
+    for (const [entryPath, contents] of Object.entries(entries)) {
+      const filePath = path.join(tempDir, ...entryPath.split("/"));
+      await fs.mkdir(path.dirname(filePath), { recursive: true });
+      await fs.writeFile(filePath, contents, "utf8");
+    }
+    await tar.c(
+      {
+        cwd: tempDir,
+        file: archivePath,
+        gzip: true,
+        portable: true,
+      },
+      Object.keys(entries),
+    );
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+describe("profile portability", () => {
+  let tempHomes: TempHomeEnv[] = [];
+
+  async function createHome(prefix: string): Promise<TempHomeEnv> {
+    const env = await createTempHomeEnv(prefix);
+    tempHomes.push(env);
+    resetConfigRuntimeState();
+    return env;
+  }
+
+  afterEach(async () => {
+    resetConfigRuntimeState();
+    for (const tempHome of tempHomes.toReversed()) {
+      await tempHome.restore();
+    }
+    tempHomes = [];
+  });
+
+  it("exports only privacy-safe profile config and workspace files", async () => {
+    const tempHome = await createHome("openclaw-profile-export-");
+    const stateDir = path.join(tempHome.home, ".openclaw");
+    const workspaceDir = path.join(stateDir, "workspace");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-out-"));
+    try {
+      await writeJson(path.join(stateDir, "openclaw.json"), {
+        env: { vars: { OPENAI_API_KEY: "secret" } },
+        gateway: { auth: { token: "secret-token-value" } },
+        ui: { assistant: { name: "Portable" } },
+        agents: {
+          defaults: {
+            workspace: workspaceDir,
+            repoRoot: "/tmp/local-repo",
+            model: "openai/gpt-5.4",
+          },
+          list: [
+            {
+              id: "main",
+              workspace: workspaceDir,
+              agentDir: path.join(stateDir, "agents", "main", "agent"),
+              name: "Main",
+            },
+          ],
+        },
+        plugins: {
+          slots: { memory: "memory-core" },
+          entries: { "memory-core": { enabled: true } },
+        },
+        memory: { backend: "qmd" },
+      });
+      await fs.mkdir(path.join(workspaceDir, "memory"), { recursive: true });
+      await fs.writeFile(path.join(workspaceDir, "AGENTS.md"), "# agents\n", "utf8");
+      await fs.writeFile(path.join(workspaceDir, "MEMORY.md"), "# memory\n", "utf8");
+      await fs.writeFile(path.join(workspaceDir, "memory", "2026-04-28.md"), "daily\n", "utf8");
+      await fs.mkdir(path.join(stateDir, "agents", "main", "sessions"), { recursive: true });
+      await fs.writeFile(path.join(stateDir, "agents", "main", "sessions", "s.jsonl"), "{}\n");
+      await fs.mkdir(path.join(stateDir, "media"), { recursive: true });
+      await fs.writeFile(path.join(stateDir, "media", "image.png"), "not-exported");
+      await writeJson(path.join(stateDir, "plugins", "installs.json"), {
+        plugins: [],
+        installRecords: { "memory-core": { source: "npm", spec: "memory-core" } },
+      });
+      await writeJson(path.join(stateDir, "agents", "main", "agent", "auth-profiles.json"), {
+        version: 1,
+        profiles: { secret: { type: "api_key", key: "secret" } },
+      });
+
+      const result = await createProfileArchive({
+        output: outputDir,
+        verify: true,
+        nowMs: Date.UTC(2026, 3, 28),
+      });
+
+      expect(result.verified).toBe(true);
+      expect(result.workspaceFiles.map((file) => file.relativePath)).toEqual(
+        expect.arrayContaining(["AGENTS.md", "MEMORY.md", "memory/2026-04-28.md"]),
+      );
+      const entries = await readArchiveEntries(result.archivePath);
+      const joinedEntries = entries.join("\n");
+      expect(joinedEntries).toContain("payload/config/openclaw.json");
+      expect(joinedEntries).toContain("payload/plugins/installs.json");
+      expect(joinedEntries).toContain("payload/workspaces/main/AGENTS.md");
+      expect(joinedEntries).not.toContain("auth-profiles.json");
+      expect(joinedEntries).not.toContain("sessions");
+      expect(joinedEntries).not.toContain("media");
+
+      const manifest = await readArchiveManifest(result.archivePath);
+      expect(manifest.configPaths).toEqual(
+        expect.arrayContaining(["ui", "agents", "plugins.entries", "plugins.slots", "memory"]),
+      );
+      const configAsset = manifest.assets.find((asset) => asset.kind === "config");
+      expect(configAsset?.archivePath).toContain("payload/config/openclaw.json");
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("strips nested secrets and local paths from profile config projections", () => {
+    const safeConfig = buildSafeProfileConfig({
+      agents: {
+        defaults: {
+          workspace: "/tmp/local-workspace",
+          repoRoot: "/tmp/local-repo",
+          cliBackends: {
+            custom: {
+              command: "custom-agent",
+              env: { OPENAI_API_KEY: "agent-secret-env" },
+            },
+            servers: {
+              command: "colliding-agent",
+              env: { OPENAI_API_KEY: "agent-collision-secret-env" },
+            },
+          },
+        },
+        list: [
+          {
+            id: "main",
+            workspace: "/tmp/local-workspace",
+            agentDir: "/tmp/local-agent",
+            runtime: { type: "acp", acp: { cwd: "/tmp/local-acp", backend: "codex" } },
+          },
+        ],
+      },
+      plugins: {
+        slots: { memory: "memory-core" },
+        entries: {
+          "memory-core": {
+            enabled: true,
+            config: { mode: "portable", token: "plugin-secret-token" },
+          },
+          servers: {
+            enabled: true,
+            config: { mode: "collision", token: "plugin-collision-secret-token" },
+          },
+        },
+      },
+      skills: {
+        load: { extraDirs: ["/tmp/local-skills"] },
+        entries: {
+          "web-skill": {
+            enabled: true,
+            apiKey: "skill-secret-key",
+            env: { OPENAI_API_KEY: "skill-secret-env" },
+            config: { mode: "portable", token: "skill-secret-token" },
+          },
+          servers: {
+            enabled: true,
+            env: { OPENAI_API_KEY: "skill-collision-secret-env" },
+            config: { mode: "collision", token: "skill-collision-secret-token" },
+          },
+        },
+      },
+      tools: {
+        media: {
+          image: {
+            models: [
+              {
+                provider: "openai",
+                model: "gpt-image",
+                headers: { Authorization: "Bearer tool-secret-token" },
+              },
+            ],
+          },
+        },
+      },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          searchMode: "query",
+          paths: [{ path: "/tmp/private-memory", name: "private" }],
+          sessions: { exportDir: "/tmp/session-memory", retentionDays: 7 },
+        },
+      },
+      mcp: {
+        servers: {
+          auth: {
+            command: "node",
+            args: ["server.js"],
+            env: { MCP_API_KEY: "mcp-secret-env" },
+            headers: { Authorization: "Bearer mcp-secret-token" },
+            cwd: "/tmp/local-mcp",
+            url: "https://mcp.example.test",
+          },
+          entries: {
+            command: "node",
+            env: { MCP_API_KEY: "mcp-collision-secret-env" },
+            headers: { Authorization: "Bearer mcp-collision-secret-token" },
+            url: "https://mcp-collision.example.test",
+          },
+        },
+      },
+    });
+    const serialized = JSON.stringify(safeConfig);
+
+    expect(safeConfig.plugins?.entries?.["memory-core"]?.config).toEqual({ mode: "portable" });
+    expect(safeConfig.plugins?.entries?.servers?.config).toEqual({ mode: "collision" });
+    expect(safeConfig.skills?.entries?.["web-skill"]?.config).toEqual({ mode: "portable" });
+    expect(safeConfig.skills?.entries?.servers?.config).toEqual({ mode: "collision" });
+    expect(safeConfig.mcp?.servers?.auth?.url).toBe("https://mcp.example.test");
+    expect(safeConfig.mcp?.servers?.entries?.url).toBe("https://mcp-collision.example.test");
+    expect(safeConfig.agents?.defaults?.cliBackends?.custom?.command).toBe("custom-agent");
+    expect(safeConfig.agents?.defaults?.cliBackends?.servers?.command).toBe("colliding-agent");
+    expect(serialized).not.toContain("secret");
+    expect(serialized).not.toContain("extraDirs");
+    expect(serialized).not.toContain("headers");
+    expect(serialized).not.toContain("env");
+    expect(serialized).not.toContain("/tmp/");
+  });
+
+  it("imports missing config and files without overwriting local state", async () => {
+    const sourceHome = await createHome("openclaw-profile-source-");
+    const sourceState = path.join(sourceHome.home, ".openclaw");
+    const sourceWorkspace = path.join(sourceState, "workspace");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-import-"));
+    let archivePath = "";
+    try {
+      await writeJson(path.join(sourceState, "openclaw.json"), {
+        ui: { assistant: { name: "From profile" } },
+        agents: {
+          defaults: {
+            workspace: sourceWorkspace,
+            model: "openai/gpt-5.4",
+          },
+        },
+        plugins: { entries: { "portable-plugin": { enabled: true } } },
+      });
+      await fs.mkdir(sourceWorkspace, { recursive: true });
+      await fs.writeFile(path.join(sourceWorkspace, "AGENTS.md"), "source agents\n", "utf8");
+      await fs.writeFile(path.join(sourceWorkspace, "MEMORY.md"), "source memory\n", "utf8");
+      await writeJson(path.join(sourceState, "plugins", "installs.json"), {
+        plugins: [],
+        installRecords: { "portable-plugin": { source: "npm", spec: "portable-plugin" } },
+      });
+      archivePath = (
+        await createProfileArchive({
+          output: outputDir,
+          nowMs: Date.UTC(2026, 3, 28, 1),
+        })
+      ).archivePath;
+
+      await sourceHome.restore();
+      tempHomes = tempHomes.filter((entry) => entry !== sourceHome);
+
+      const targetHome = await createHome("openclaw-profile-target-");
+      const targetState = path.join(targetHome.home, ".openclaw");
+      const targetWorkspace = path.join(targetState, "workspace");
+      await writeJson(path.join(targetState, "openclaw.json"), {
+        ui: { assistant: { name: "Local" } },
+        agents: { defaults: { workspace: targetWorkspace } },
+      });
+      await fs.mkdir(targetWorkspace, { recursive: true });
+      await fs.writeFile(path.join(targetWorkspace, "AGENTS.md"), "local agents\n", "utf8");
+
+      const result = await importProfileArchive({ archive: archivePath });
+
+      expect(result.configAppliedPaths).toEqual(
+        expect.arrayContaining(["agents.defaults.model", "plugins.entries.portable-plugin"]),
+      );
+      expect(result.configSkippedPaths).toContain("ui");
+      expect(result.filesSkipped).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ relativePath: "AGENTS.md", reason: "exists" }),
+        ]),
+      );
+      expect(await fs.readFile(path.join(targetWorkspace, "AGENTS.md"), "utf8")).toBe(
+        "local agents\n",
+      );
+      expect(await fs.readFile(path.join(targetWorkspace, "MEMORY.md"), "utf8")).toBe(
+        "source memory\n",
+      );
+      const targetConfig = JSON.parse(
+        await fs.readFile(path.join(targetState, "openclaw.json"), "utf8"),
+      ) as {
+        ui: { assistant: { name: string } };
+        agents: { defaults: { model?: string; workspace?: string } };
+        plugins?: { entries?: Record<string, unknown> };
+      };
+      expect(targetConfig.ui.assistant.name).toBe("Local");
+      expect(targetConfig.agents.defaults.workspace).toBe(targetWorkspace);
+      expect(targetConfig.agents.defaults.model).toBe("openai/gpt-5.4");
+      expect(targetConfig.plugins?.entries?.["portable-plugin"]).toBeDefined();
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not write files during dry-run import", async () => {
+    const sourceHome = await createHome("openclaw-profile-dry-source-");
+    const sourceState = path.join(sourceHome.home, ".openclaw");
+    const sourceWorkspace = path.join(sourceState, "workspace");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-dry-"));
+    try {
+      await writeJson(path.join(sourceState, "openclaw.json"), {
+        agents: { defaults: { workspace: sourceWorkspace, model: "openai/gpt-5.4" } },
+      });
+      await fs.mkdir(sourceWorkspace, { recursive: true });
+      await fs.writeFile(path.join(sourceWorkspace, "MEMORY.md"), "source memory\n", "utf8");
+      const archivePath = (
+        await createProfileArchive({ output: outputDir, nowMs: Date.UTC(2026, 3, 28, 2) })
+      ).archivePath;
+
+      await sourceHome.restore();
+      tempHomes = tempHomes.filter((entry) => entry !== sourceHome);
+
+      const targetHome = await createHome("openclaw-profile-dry-target-");
+      const targetState = path.join(targetHome.home, ".openclaw");
+      const targetWorkspace = path.join(targetState, "workspace");
+      await writeJson(path.join(targetState, "openclaw.json"), {
+        agents: { defaults: { workspace: targetWorkspace } },
+      });
+
+      const result = await importProfileArchive({ archive: archivePath, dryRun: true });
+
+      expect(result.configAppliedPaths).toContain("agents.defaults.model");
+      expect(result.filesWritten).toEqual([]);
+      expect(result.filesWouldWrite).toEqual(
+        expect.arrayContaining([expect.objectContaining({ relativePath: "MEMORY.md" })]),
+      );
+      await expect(fs.access(path.join(targetWorkspace, "MEMORY.md"))).rejects.toThrow();
+      const targetConfig = JSON.parse(
+        await fs.readFile(path.join(targetState, "openclaw.json"), "utf8"),
+      ) as { agents: { defaults: { model?: string } } };
+      expect(targetConfig.agents.defaults.model).toBeUndefined();
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unsupported manifest schemas", async () => {
+    await createHome("openclaw-profile-bad-schema-");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-bad-schema-"));
+    try {
+      const archivePath = path.join(outputDir, "bad-schema.openclaw-profile.tar.gz");
+      await writeProfileArchiveFixture(archivePath, {
+        "bad-profile/manifest.json": JSON.stringify({
+          schemaVersion: 999,
+          archiveKind: "openclaw-profile",
+          archiveRoot: "bad-profile",
+          assets: [],
+        }),
+      });
+
+      await expect(importProfileArchive({ archive: archivePath })).rejects.toThrow(
+        /Unsupported profile manifest schemaVersion/u,
+      );
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects traversal paths declared by the manifest", async () => {
+    await createHome("openclaw-profile-traversal-");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-traversal-"));
+    try {
+      const archivePath = path.join(outputDir, "traversal.openclaw-profile.tar.gz");
+      await writeProfileArchiveFixture(archivePath, {
+        "bad-profile/manifest.json": JSON.stringify({
+          schemaVersion: 1,
+          archiveKind: "openclaw-profile",
+          archiveRoot: "bad-profile",
+          assets: [
+            {
+              kind: "config",
+              archivePath: "bad-profile/payload/../escape/openclaw.json",
+            },
+          ],
+        }),
+      });
+
+      await expect(importProfileArchive({ archive: archivePath })).rejects.toThrow(
+        /path traversal/u,
+      );
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects non-markdown memory files declared by the manifest", async () => {
+    await createHome("openclaw-profile-non-md-memory-");
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "openclaw-profile-non-md-memory-"));
+    try {
+      const archivePath = path.join(outputDir, "non-md-memory.openclaw-profile.tar.gz");
+      await writeProfileArchiveFixture(archivePath, {
+        "bad-profile/manifest.json": JSON.stringify({
+          schemaVersion: 1,
+          archiveKind: "openclaw-profile",
+          archiveRoot: "bad-profile",
+          assets: [
+            {
+              kind: "config",
+              archivePath: "bad-profile/payload/config/openclaw.json",
+            },
+            {
+              kind: "workspace-file",
+              archivePath: "bad-profile/payload/workspaces/main/memory/private.json",
+              agentId: "main",
+              relativePath: "memory/private.json",
+            },
+          ],
+        }),
+        "bad-profile/payload/config/openclaw.json": "{}",
+        "bad-profile/payload/workspaces/main/memory/private.json": "{}",
+      });
+
+      await expect(importProfileArchive({ archive: archivePath })).rejects.toThrow(
+        /not importable/u,
+      );
+    } finally {
+      await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+});
