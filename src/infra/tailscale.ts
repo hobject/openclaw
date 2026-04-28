@@ -414,6 +414,64 @@ export async function enableTailscaleServe(port: number, exec: typeof runExec = 
   });
 }
 
+export async function hasTailscaleFunnelRouteForPort(
+  port: number,
+  exec: typeof runExec = runExec,
+): Promise<boolean> {
+  try {
+    const tailscaleBin = await getTailscaleBinary();
+    const { stdout } = await exec(tailscaleBin, ["funnel", "status", "--json"], {
+      maxBuffer: 200_000,
+      timeoutMs: 5_000,
+    });
+    const parsed = parsePossiblyNoisyJsonObject(stdout);
+    return tailscaleFunnelStatusCoversPort(parsed, port);
+  } catch {
+    return false;
+  }
+}
+
+function tailscaleFunnelStatusCoversPort(status: Record<string, unknown>, port: number): boolean {
+  const expected = `127.0.0.1:${port}`;
+  return funnelStatusBackendsForPort(status).has(expected);
+}
+
+function funnelStatusBackendsForPort(status: Record<string, unknown>): Set<string> {
+  const backends = new Set<string>();
+  const allowFunnel = (status as { AllowFunnel?: Record<string, unknown> }).AllowFunnel ?? {};
+  const enabledHosts = new Set(
+    Object.entries(allowFunnel)
+      .filter(([, value]) => value === true)
+      .map(([host]) => host),
+  );
+  if (enabledHosts.size === 0) {
+    return backends;
+  }
+  const web = (status as { Web?: Record<string, unknown> }).Web;
+  if (!web || typeof web !== "object") {
+    return backends;
+  }
+  for (const [host, handlers] of Object.entries(web)) {
+    if (!enabledHosts.has(host)) {
+      continue;
+    }
+    if (!handlers || typeof handlers !== "object") {
+      continue;
+    }
+    const handlerEntries = (handlers as { Handlers?: Record<string, unknown> }).Handlers;
+    if (!handlerEntries || typeof handlerEntries !== "object") {
+      continue;
+    }
+    for (const handler of Object.values(handlerEntries)) {
+      const proxy = (handler as { Proxy?: unknown })?.Proxy;
+      if (typeof proxy === "string" && proxy.length > 0) {
+        backends.add(proxy);
+      }
+    }
+  }
+  return backends;
+}
+
 export async function disableTailscaleServe(exec: typeof runExec = runExec) {
   const tailscaleBin = await getTailscaleBinary();
   await execWithSudoFallback(exec, tailscaleBin, ["serve", "reset"], {

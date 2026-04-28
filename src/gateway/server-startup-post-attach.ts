@@ -498,6 +498,7 @@ export async function startGatewayPostAttachRuntime(
     broadcast: (event: string, payload: unknown, opts?: { dropIfSlow?: boolean }) => void;
     tailscaleMode: GatewayTailscaleMode;
     resetOnExit: boolean;
+    preserveFunnel: boolean;
     controlUiBasePath: string;
     logTailscale: {
       info: (msg: string) => void;
@@ -572,6 +573,7 @@ export async function startGatewayPostAttachRuntime(
             tailscaleMode: params.tailscaleMode,
             resetOnExit: params.resetOnExit,
             port: params.port,
+            preserveFunnel: params.preserveFunnel,
             controlUiBasePath: params.controlUiBasePath,
             logTailscale: params.logTailscale,
           }),
