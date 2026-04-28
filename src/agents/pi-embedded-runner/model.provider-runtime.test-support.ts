@@ -330,6 +330,22 @@ function buildDynamicModel(
           fallback,
         );
       }
+      if (lower === "gpt-5.4-mini") {
+        return cloneTemplate(
+          template,
+          modelId,
+          {
+            provider: "openai-codex",
+            api: "openai-codex-responses",
+            baseUrl: OPENAI_CODEX_BASE_URL,
+            cost: { input: 0.75, output: 4.5, cacheRead: 0.075, cacheWrite: 0 },
+            contextWindow: 400_000,
+            contextTokens: 272_000,
+            maxTokens: 128_000,
+          },
+          fallback,
+        );
+      }
       if (lower === "gpt-5.3-codex-spark") {
         return cloneTemplate(
           template,
@@ -342,6 +358,7 @@ function buildDynamicModel(
             input: ["text"],
             cost: OPENROUTER_FALLBACK_COST,
             contextWindow: 128_000,
+            contextTokens: 128_000,
             maxTokens: 128_000,
           },
           fallback,
@@ -586,7 +603,7 @@ export function createProviderRuntimeTestMock(options: ProviderRuntimeTestMockOp
       context: { modelId: string };
     }) =>
       params.provider === "openai-codex" &&
-      ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.4-pro"].includes(
+      ["gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.4-pro", "gpt-5.4-mini"].includes(
         params.context.modelId.trim().toLowerCase(),
       ),
     prepareProviderDynamicModel: async (params: {

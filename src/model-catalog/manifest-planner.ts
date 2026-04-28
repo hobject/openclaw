@@ -216,6 +216,12 @@ export function planManifestModelCatalogSuppressions(params: {
   const modelFilter = params.modelFilter
     ? normalizeLowercaseStringOrEmpty(params.modelFilter)
     : undefined;
+  const exposedMergeKeys = new Set(
+    planManifestModelCatalogRows({
+      registry: params.registry,
+      ...(providerFilter ? { providerFilter } : {}),
+    }).rows.map((row) => row.mergeKey),
+  );
   const suppressions: ManifestModelCatalogSuppressionEntry[] = [];
   for (const plugin of params.registry.plugins) {
     const providerRefs = buildModelCatalogProviderRefs(plugin);
@@ -234,11 +240,15 @@ export function planManifestModelCatalogSuppressions(params: {
       if (!providerRefs.has(provider)) {
         continue;
       }
+      const mergeKey = buildModelCatalogMergeKey(provider, model);
+      if (exposedMergeKeys.has(mergeKey)) {
+        continue;
+      }
       suppressions.push({
         pluginId: plugin.id,
         provider,
         model,
-        mergeKey: buildModelCatalogMergeKey(provider, model),
+        mergeKey,
         ...(suppression.reason ? { reason: suppression.reason } : {}),
         ...(suppression.when ? { when: suppression.when } : {}),
       });

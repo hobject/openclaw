@@ -252,4 +252,33 @@ describe("manifest model catalog suppression planner", () => {
       },
     ]);
   });
+
+  it("lets an explicit catalog row override a stale suppression for the same provider model", () => {
+    const plan = planManifestModelCatalogSuppressions({
+      registry: {
+        plugins: [
+          {
+            id: "openai",
+            providers: ["openai-codex"],
+            modelCatalog: {
+              providers: {
+                "openai-codex": {
+                  models: [{ id: "gpt-5.3-codex-spark" }],
+                },
+              },
+              suppressions: [
+                {
+                  provider: "openai-codex",
+                  model: "gpt-5.3-codex-spark",
+                  reason: "Use openai/gpt-5.5.",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+
+    expect(plan.suppressions).toEqual([]);
+  });
 });

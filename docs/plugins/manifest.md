@@ -758,6 +758,8 @@ apply alias API/base URL overrides without loading provider runtime.
 `suppressions` replaces the old provider runtime `suppressBuiltInModel` hook.
 Suppression entries are honored only when the provider is owned by the plugin or
 declared as a `modelCatalog.aliases` key that targets an owned provider. Runtime
+suppression does not apply when the same manifest exposes an explicit catalog
+row for that provider/model; the row is treated as the newer source of truth.
 suppression hooks are no longer called during model resolution.
 
 Provider fields:
