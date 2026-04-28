@@ -132,6 +132,26 @@ describe("sandbox session-tools context", () => {
     expect(context.effectiveRequesterKey).toBe("agent:main:main");
   });
 
+  it("roots sandboxed spawned visibility to requesterAgentId override", () => {
+    const cfg = {
+      session: { mainKey: "inbox" },
+      tools: { sessions: { visibility: "all" } },
+      agents: {
+        defaults: { sandbox: { sessionToolsVisibility: "spawned" } },
+        list: [{ id: "tony", sandbox: { sessionToolsVisibility: "spawned" } }],
+      },
+    } as unknown as OpenClawConfig;
+    const context = resolveSandboxedSessionToolContext({
+      cfg,
+      agentSessionKey: "global",
+      agentId: "tony",
+      sandboxed: true,
+    });
+
+    expect(context.restrictToSpawned).toBe(true);
+    expect(context.effectiveRequesterKey).toBe("agent:tony:inbox");
+  });
+
   it("does not restrict subagent sessions in sandboxed mode", () => {
     const cfg = {
       tools: { sessions: { visibility: "all" } },

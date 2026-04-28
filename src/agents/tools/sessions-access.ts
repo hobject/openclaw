@@ -8,7 +8,13 @@ import {
   resolveSandboxSessionToolsVisibility,
   resolveSessionToolsVisibility,
 } from "../../plugin-sdk/session-visibility.js";
-import { isSubagentSessionKey, resolveAgentIdFromSessionKey } from "../../routing/session-key.js";
+import {
+  buildAgentMainSessionKey,
+  isSubagentSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
+} from "../../routing/session-key.js";
 import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import { resolveInternalSessionKey, resolveMainSessionAlias } from "./sessions-resolution.js";
 
@@ -58,12 +64,25 @@ export function resolveSandboxedSessionToolContext(params: {
         mainKey,
       })
     : undefined;
-  const effectiveRequesterKey = requesterInternalKey ?? alias;
+  const effectiveRequesterKey =
+    requesterAgentId && requesterAgentId !== resolveAgentIdFromSessionKey(requesterInternalKey)
+      ? (() => {
+          const parsed = parseAgentSessionKey(requesterInternalKey ?? requesterSessionKey);
+          if (parsed) {
+            return `agent:${normalizeAgentId(requesterAgentId)}:${parsed.rest}`;
+          }
+          return buildAgentMainSessionKey({
+            agentId: requesterAgentId,
+            mainKey,
+          });
+        })()
+      : (requesterInternalKey ?? alias);
+  const hasRequesterScope = !!requesterInternalKey || !!params.agentId;
   const restrictToSpawned =
     params.sandboxed === true &&
     visibility === "spawned" &&
-    !!requesterInternalKey &&
-    !isSubagentSessionKey(requesterInternalKey);
+    hasRequesterScope &&
+    !isSubagentSessionKey(effectiveRequesterKey);
   return {
     mainKey,
     alias,

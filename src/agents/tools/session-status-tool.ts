@@ -254,6 +254,7 @@ async function resolveModelOverride(params: {
 export function createSessionStatusTool(opts?: {
   agentSessionKey?: string;
   config?: OpenClawConfig;
+  requesterAgentIdOverride?: string;
   sandboxed?: boolean;
 }): AnyAgentTool {
   return {
@@ -268,13 +269,14 @@ export function createSessionStatusTool(opts?: {
       const { mainKey, alias, effectiveRequesterKey } = resolveSandboxedSessionToolContext({
         cfg,
         agentSessionKey: opts?.agentSessionKey,
+        agentId: opts?.requesterAgentIdOverride,
         sandboxed: opts?.sandboxed,
       });
       const a2aPolicy = createAgentToAgentPolicy(cfg);
       const requesterAgentId = resolveAgentIdFromSessionKey(
-        opts?.agentSessionKey ?? effectiveRequesterKey,
+        opts?.requesterAgentIdOverride ?? opts?.agentSessionKey ?? effectiveRequesterKey,
       );
-      const visibilityRequesterKey = (opts?.agentSessionKey ?? effectiveRequesterKey).trim();
+      const visibilityRequesterKey = effectiveRequesterKey.trim();
       const usesLegacyMainAlias = alias === mainKey;
       const isLegacyMainVisibilityKey = (sessionKey: string) => {
         const trimmed = sessionKey.trim();
@@ -318,6 +320,7 @@ export function createSessionStatusTool(opts?: {
         visibility: resolveEffectiveSessionToolsVisibility({
           cfg,
           sandboxed: opts?.sandboxed === true,
+          agentId: opts?.requesterAgentIdOverride,
         }),
         a2aPolicy,
       });
