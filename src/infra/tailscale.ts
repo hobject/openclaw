@@ -431,9 +431,39 @@ export async function hasTailscaleFunnelRouteForPort(
   }
 }
 
-function tailscaleFunnelStatusCoversPort(status: Record<string, unknown>, port: number): boolean {
-  const expected = `127.0.0.1:${port}`;
-  return funnelStatusBackendsForPort(status).has(expected);
+const TAILSCALE_LOOPBACK_PROXY_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+export function tailscaleFunnelStatusCoversPort(
+  status: Record<string, unknown>,
+  port: number,
+): boolean {
+  for (const proxy of funnelStatusBackendsForPort(status)) {
+    if (tailscaleProxyMatchesLoopbackPort(proxy, port)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tailscaleProxyMatchesLoopbackPort(proxy: string, port: number): boolean {
+  // Tailscale stores the Proxy field as a full URL string (e.g.
+  // "http://127.0.0.1:18789", "http://127.0.0.1:18789/"), or as the bare
+  // forms accepted by `tailscale funnel/serve` ("localhost:18789", "18789").
+  // Strip the optional scheme and any trailing path before host/port match.
+  const stripped = proxy.replace(/^https?:\/\//i, "").replace(/\/.*$/, "");
+  if (stripped === String(port)) {
+    return true;
+  }
+  const sep = stripped.lastIndexOf(":");
+  if (sep < 0) {
+    return false;
+  }
+  const host = stripped.slice(0, sep);
+  const portStr = stripped.slice(sep + 1);
+  if (portStr !== String(port)) {
+    return false;
+  }
+  return TAILSCALE_LOOPBACK_PROXY_HOSTS.has(host);
 }
 
 function funnelStatusBackendsForPort(status: Record<string, unknown>): Set<string> {
