@@ -424,7 +424,7 @@ export async function hasTailscaleFunnelRouteForPort(
       maxBuffer: 200_000,
       timeoutMs: 5_000,
     });
-    const parsed = parsePossiblyNoisyJsonObject(stdout);
+    const parsed = stdout ? parsePossiblyNoisyJsonObject(stdout) : {};
     return tailscaleFunnelStatusCoversPort(parsed, port);
   } catch {
     return false;

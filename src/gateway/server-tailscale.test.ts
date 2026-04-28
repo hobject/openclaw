@@ -66,6 +66,24 @@ describe("startGatewayTailscaleExposure preserveFunnel", () => {
     expect(logTailscale.info).toHaveBeenCalledWith(expect.stringMatching(/preserv/i));
   });
 
+  it("notes resetOnExit is a no-op when preserveFunnel skips Serve", async () => {
+    const logTailscale = createLogger();
+    mocks.hasTailscaleFunnelRouteForPort.mockResolvedValue(true);
+
+    await startGatewayTailscaleExposure({
+      tailscaleMode: "serve",
+      port: 18789,
+      preserveFunnel: true,
+      resetOnExit: true,
+      logTailscale,
+    });
+
+    expect(mocks.enableTailscaleServe).not.toHaveBeenCalled();
+    expect(logTailscale.info).toHaveBeenCalledWith(
+      expect.stringMatching(/resetOnExit is a no-op/i),
+    );
+  });
+
   it("falls back to enableTailscaleServe when preserveFunnel is true but no Funnel route exists for the port", async () => {
     const logTailscale = createLogger();
     mocks.hasTailscaleFunnelRouteForPort.mockResolvedValue(false);

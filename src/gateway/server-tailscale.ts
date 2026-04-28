@@ -25,8 +25,11 @@ export async function startGatewayTailscaleExposure(params: {
       if (params.preserveFunnel === true) {
         const funnelCovers = await hasTailscaleFunnelRouteForPort(params.port);
         if (funnelCovers) {
+          const resetSuffix = params.resetOnExit
+            ? "; resetOnExit is a no-op because no Serve route was applied this run"
+            : "";
           params.logTailscale.info(
-            `serve skipped: preserving externally configured Tailscale Funnel for port ${params.port}`,
+            `serve skipped: preserving externally configured Tailscale Funnel for port ${params.port}${resetSuffix}`,
           );
           return null;
         }
