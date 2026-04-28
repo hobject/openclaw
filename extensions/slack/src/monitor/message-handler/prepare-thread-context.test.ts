@@ -237,7 +237,7 @@ describe("resolveSlackThreadContextData", () => {
       });
       const ctx = createInboundSlackTestContext({
         cfg: params.cfg,
-        appClient: { conversations: { replies } } as App["client"],
+        appClient: { conversations: { replies } } as unknown as App["client"],
         defaultRequireMention: false,
         replyToMode: "all",
       });
