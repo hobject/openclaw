@@ -96,6 +96,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   val manualHost: StateFlow<String> = prefs.manualHost
   val manualPort: StateFlow<Int> = prefs.manualPort
   val manualTls: StateFlow<Boolean> = prefs.manualTls
+  val manualDisableTlsVerification: StateFlow<Boolean> = prefs.manualDisableTlsVerification
   val gatewayToken: StateFlow<String> = prefs.gatewayToken
   val gatewayBootstrapToken: StateFlow<String> = prefs.gatewayBootstrapToken
   val onboardingCompleted: StateFlow<Boolean> = prefs.onboardingCompleted
@@ -195,6 +196,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
   fun setManualTls(value: Boolean) {
     prefs.setManualTls(value)
+  }
+
+  fun setManualDisableTlsVerification(value: Boolean) {
+    prefs.setManualDisableTlsVerification(value)
   }
 
   fun setGatewayToken(value: String) {
@@ -309,6 +314,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     token: String?,
     bootstrapToken: String?,
     password: String?,
+    bearerToken: String? = null,
+    basicAuthUser: String? = null,
+    basicAuthPassword: String? = null,
   ) {
     ensureRuntime().connect(
       endpoint,
@@ -316,6 +324,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         token = token,
         bootstrapToken = bootstrapToken,
         password = password,
+        bearerToken = bearerToken,
+        basicAuthUser = basicAuthUser,
+        basicAuthPassword = basicAuthPassword,
       ),
     )
   }
