@@ -1,14 +1,42 @@
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
-import { request } from "node:https";
 import path from "node:path";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { runPluginCommandWithTimeout } from "openclaw/plugin-sdk/run-command";
 import type { RuntimeEnv } from "openclaw/plugin-sdk/runtime-env";
 import { CONFIG_DIR, extractArchive, resolveBrewExecutable } from "openclaw/plugin-sdk/setup-tools";
+import { fetchWithSsrFGuard } from "openclaw/plugin-sdk/ssrf-runtime";
 import { resolvePreferredOpenClawTmpDir } from "openclaw/plugin-sdk/temp-path";
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/text-runtime";
+
+// Match the bound used by the sibling skills installer (`skills-install-download.ts`)
+// so signal-cli archive downloads cannot exhaust local disk via an
+// unbounded redirect or content-length attacker. signal-cli release
+// archives are well under 50 MiB; cap at 256 MiB for headroom.
+const SIGNAL_CLI_DOWNLOAD_MAX_BYTES = 256 * 1024 * 1024;
+const SIGNAL_CLI_DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+const SIGNAL_CLI_RELEASE_API_TIMEOUT_MS = 30_000;
+
+function isNodeReadableStream(value: unknown): value is NodeJS.ReadableStream {
+  return Boolean(value && typeof (value as NodeJS.ReadableStream).pipe === "function");
+}
+
+function makeSizeCapTransform(maxBytes: number): Transform {
+  let received = 0;
+  return new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      received += chunk.byteLength;
+      if (received > maxBytes) {
+        cb(new Error(`signal-cli archive exceeded the ${maxBytes}-byte download cap mid-stream.`));
+        return;
+      }
+      cb(null, chunk);
+    },
+  });
+}
 
 export type ReleaseAsset = {
   name?: string;
@@ -94,29 +122,38 @@ export function pickAsset(
   return archives[0];
 }
 
-async function downloadToFile(url: string, dest: string, maxRedirects = 5): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const req = request(url, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400) {
-        const location = res.headers.location;
-        if (!location || maxRedirects <= 0) {
-          reject(new Error("Redirect loop or missing Location header"));
-          return;
-        }
-        const redirectUrl = new URL(location, url).href;
-        resolve(downloadToFile(redirectUrl, dest, maxRedirects - 1));
-        return;
-      }
-      if (!res.statusCode || res.statusCode >= 400) {
-        reject(new Error(`HTTP ${res.statusCode ?? "?"} downloading file`));
-        return;
-      }
-      const out = createWriteStream(dest);
-      pipeline(res, out).then(resolve).catch(reject);
-    });
-    req.on("error", reject);
-    req.end();
+async function downloadToFile(url: string, dest: string): Promise<void> {
+  // SSRF-guarded download with a hard timeout, redirect/proxy support, and a
+  // download size cap. Replaces the previous raw `node:https` request which
+  // had none of these (#54153). Stream cancellation and reader-lock release
+  // are delegated to `Readable.fromWeb()` + `pipeline()`, matching the sibling
+  // skills installer.
+  const { response, release } = await fetchWithSsrFGuard({
+    url,
+    timeoutMs: SIGNAL_CLI_DOWNLOAD_TIMEOUT_MS,
   });
+  try {
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status} downloading file`);
+    }
+    const rawLength = response.headers.get("content-length");
+    if (rawLength !== null) {
+      const declaredLength = Number(rawLength);
+      if (Number.isFinite(declaredLength) && declaredLength > SIGNAL_CLI_DOWNLOAD_MAX_BYTES) {
+        throw new Error(
+          `signal-cli archive exceeds the ${SIGNAL_CLI_DOWNLOAD_MAX_BYTES}-byte download cap (declared ${declaredLength}).`,
+        );
+      }
+    }
+    const out = createWriteStream(dest);
+    const body = response.body as unknown;
+    const readable = isNodeReadableStream(body)
+      ? body
+      : Readable.fromWeb(body as NodeReadableStream);
+    await pipeline(readable, makeSizeCapTransform(SIGNAL_CLI_DOWNLOAD_MAX_BYTES), out);
+  } finally {
+    await release();
+  }
 }
 
 async function findSignalCliBinary(root: string): Promise<string | null> {
@@ -221,21 +258,28 @@ async function installSignalCliViaBrew(runtime: RuntimeEnv): Promise<SignalInsta
 
 async function installSignalCliFromRelease(runtime: RuntimeEnv): Promise<SignalInstallResult> {
   const apiUrl = "https://api.github.com/repos/AsamK/signal-cli/releases/latest";
-  const response = await fetch(apiUrl, {
-    headers: {
-      "User-Agent": "openclaw",
-      Accept: "application/vnd.github+json",
+  const { response, release } = await fetchWithSsrFGuard({
+    url: apiUrl,
+    timeoutMs: SIGNAL_CLI_RELEASE_API_TIMEOUT_MS,
+    init: {
+      headers: {
+        "User-Agent": "openclaw",
+        Accept: "application/vnd.github+json",
+      },
     },
   });
-
-  if (!response.ok) {
-    return {
-      ok: false,
-      error: `Failed to fetch release info (${response.status})`,
-    };
+  let payload: ReleaseResponse;
+  try {
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: `Failed to fetch release info (${response.status})`,
+      };
+    }
+    payload = (await response.json()) as ReleaseResponse;
+  } finally {
+    await release();
   }
-
-  const payload = (await response.json()) as ReleaseResponse;
   const version = payload.tag_name?.replace(/^v/, "") ?? "unknown";
   const assets = payload.assets ?? [];
   const asset = pickAsset(assets, process.platform, process.arch);
