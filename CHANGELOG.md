@@ -36,6 +36,7 @@ Docs: https://docs.openclaw.ai
 - Plugin SDK/testing: expose provider catalog, wizard, registry, manifest, public-artifact, outbound, and TTS contract helpers through documented SDK testing seams so bundled plugin tests no longer import repo `src/**` internals. Thanks @vincentkoc.
 - Providers/DeepInfra: add a bundled DeepInfra provider with `DEEPINFRA_API_KEY` onboarding, dynamic OpenAI-compatible model discovery, image generation/editing, image/audio media understanding, TTS, text-to-video, memory embeddings, static catalog metadata, and provider-owned base URL policy. Carries forward #53805, #48088, #37576, #43896, #11533, and #2554. Thanks @ats3v.
 - Matrix: attach versioned structured approval metadata to pending approval messages so capable Matrix clients can render richer approval UI while body text and reaction fallback keep working. (#72432) Thanks @kakahu2015.
+- Memory-core/Dreaming: classify rotated cron and dreaming-narrative session transcripts (`*.jsonl.deleted.<ts>`, `*.jsonl.reset.<ts>`, `*.trajectory.jsonl[.deleted.<ts>]`) by session id instead of live `sessionFile` path so isolated cron runs no longer leak into `memory/.dreams/session-corpus/` after rotation, and add `dreaming.sessionFilter.{excludeCronJobIds,excludeSessionKeyPrefixes,excludeAgentIds,excludeSourcePathRegex}` operator-facing exclusion knobs. Fixes #72611. Thanks @zqchris.
 
 ### Fixes
 
