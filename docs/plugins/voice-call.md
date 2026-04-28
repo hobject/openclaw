@@ -208,6 +208,8 @@ Current runtime behaviour:
 - Voice Call exposes the shared `openclaw_agent_consult` realtime tool by default. The realtime model can call it when the caller asks for deeper reasoning, current information, or normal OpenClaw tools.
 - If `realtime.provider` points at an unregistered provider, or no realtime voice provider is registered at all, Voice Call logs a warning and skips realtime media instead of failing the whole plugin.
 - Consult session keys reuse the existing voice session when available, then fall back to the caller/callee phone number so follow-up consult calls keep context during the call.
+- `realtime.consultThinkingLevel` optionally overrides the thinking level for the regular agent run behind `openclaw_agent_consult`. When unset, the consult uses the same model-specific thinking default as other voice response agent runs.
+- `realtime.consultFastMode` optionally enables or disables fast mode for the same consult run. When unset, the consult leaves fast mode unset.
 
 ### Tool policy
 
@@ -241,6 +243,8 @@ Current runtime behaviour:
                 provider: "google",
                 instructions: "Speak briefly. Call openclaw_agent_consult before using deeper tools.",
                 toolPolicy: "safe-read-only",
+                consultThinkingLevel: "low",
+                consultFastMode: true,
                 providers: {
                   google: {
                     apiKey: "${GEMINI_API_KEY}",

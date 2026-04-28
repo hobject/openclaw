@@ -27,6 +27,8 @@ export type RealtimeTalkWebRtcSdpSessionResult = {
   model?: string;
   voice?: string;
   expiresAt?: number;
+  consultThinkingLevel?: string;
+  consultFastMode?: boolean;
 };
 
 export type RealtimeTalkJsonPcmWebSocketSessionResult = {
@@ -40,6 +42,8 @@ export type RealtimeTalkJsonPcmWebSocketSessionResult = {
   model?: string;
   voice?: string;
   expiresAt?: number;
+  consultThinkingLevel?: string;
+  consultFastMode?: boolean;
 };
 
 export type RealtimeTalkGatewayRelaySessionResult = {
@@ -50,6 +54,8 @@ export type RealtimeTalkGatewayRelaySessionResult = {
   model?: string;
   voice?: string;
   expiresAt?: number;
+  consultThinkingLevel?: string;
+  consultFastMode?: boolean;
 };
 
 export type RealtimeTalkManagedRoomSessionResult = {
@@ -60,6 +66,8 @@ export type RealtimeTalkManagedRoomSessionResult = {
   model?: string;
   voice?: string;
   expiresAt?: number;
+  consultThinkingLevel?: string;
+  consultFastMode?: boolean;
 };
 
 export type RealtimeTalkSessionResult =
@@ -77,6 +85,8 @@ export type RealtimeTalkTransportContext = {
   client: GatewayBrowserClient;
   sessionKey: string;
   callbacks: RealtimeTalkCallbacks;
+  consultThinkingLevel?: string;
+  consultFastMode?: boolean;
 };
 
 type ChatPayload = {
@@ -165,6 +175,8 @@ export async function submitRealtimeTalkConsult(params: {
       sessionKey: ctx.sessionKey,
       message: question,
       idempotencyKey,
+      ...(ctx.consultThinkingLevel ? { thinking: ctx.consultThinkingLevel } : {}),
+      ...(typeof ctx.consultFastMode === "boolean" ? { fastMode: ctx.consultFastMode } : {}),
     });
     const result = await waitForChatResult({
       client: ctx.client,

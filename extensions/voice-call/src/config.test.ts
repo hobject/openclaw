@@ -251,6 +251,8 @@ describe("normalizeVoiceCallConfig", () => {
     expect(normalized.streaming.providers).toEqual({});
     expect(normalized.realtime.streamPath).toBe("/voice/stream/realtime");
     expect(normalized.realtime.toolPolicy).toBe("safe-read-only");
+    expect(normalized.realtime.consultThinkingLevel).toBeUndefined();
+    expect(normalized.realtime.consultFastMode).toBeUndefined();
     expect(normalized.realtime.instructions).toContain("openclaw_agent_consult");
     expect(normalized.tunnel.provider).toBe("none");
     expect(normalized.webhookSecurity.allowedHosts).toEqual([]);
@@ -312,6 +314,34 @@ describe("resolveVoiceCallConfig", () => {
     expect(resolved.realtime.instructions).toBe("Stay concise.");
     expect(resolved.realtime.toolPolicy).toBe("safe-read-only");
     expect(resolved.realtime.provider).toBeUndefined();
+  });
+
+  it("preserves a configured realtime consult thinking level", () => {
+    const resolved = resolveVoiceCallConfig({
+      enabled: true,
+      provider: "twilio",
+      realtime: {
+        enabled: true,
+        consultThinkingLevel: "low",
+        consultFastMode: true,
+      },
+    });
+
+    expect(resolved.realtime.consultThinkingLevel).toBe("low");
+    expect(resolved.realtime.consultFastMode).toBe(true);
+  });
+
+  it("rejects invalid realtime consult thinking levels", () => {
+    expect(() =>
+      resolveVoiceCallConfig({
+        enabled: true,
+        provider: "twilio",
+        realtime: {
+          enabled: true,
+          consultThinkingLevel: "turbo",
+        },
+      } as never),
+    ).toThrow();
   });
 
   it("leaves responseModel unset so voice responses can inherit runtime defaults", () => {

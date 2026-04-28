@@ -21852,6 +21852,19 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
             description:
               "Provider-specific Talk settings keyed by provider id. During migration, prefer this over legacy talk.* keys.",
           },
+          consultThinkingLevel: {
+            type: "string",
+            enum: ["off", "minimal", "low", "medium", "high", "xhigh", "adaptive", "max"],
+            title: "Talk Consult Thinking Level",
+            description:
+              "Use this to override the thinking level for the regular agent run behind Control UI Talk realtime consults.",
+          },
+          consultFastMode: {
+            type: "boolean",
+            title: "Talk Consult Fast Mode",
+            description:
+              "Use this to set true or false fast mode for the regular agent run behind Control UI Talk realtime consults.",
+          },
           speechLocale: {
             type: "string",
             title: "Talk Speech Locale",
@@ -28060,6 +28073,16 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
       label: "Talk Silence Timeout (ms)",
       help: "Milliseconds of user silence before Talk mode finalizes and sends the current transcript. Leave unset to keep the platform default pause window (700 ms on macOS and Android, 900 ms on iOS).",
       tags: ["performance", "media"],
+    },
+    "talk.consultThinkingLevel": {
+      label: "Talk Consult Thinking Level",
+      help: "Use this to override the thinking level for the regular agent run behind Control UI Talk realtime consults.",
+      tags: ["media"],
+    },
+    "talk.consultFastMode": {
+      label: "Talk Consult Fast Mode",
+      help: "Use this to set true or false fast mode for the regular agent run behind Control UI Talk realtime consults.",
+      tags: ["media"],
     },
     "messages.messagePrefix": {
       label: "Inbound Message Prefix",
