@@ -165,10 +165,21 @@ export async function prepareCliRunContext(
     config: params.config,
     agentId: params.agentId,
   });
-  let mcpLoopbackRuntime = backendResolved.bundleMcp
-    ? prepareDeps.getActiveMcpLoopbackRuntime()
+  const bundleMcpEnabled = backendResolved.bundleMcp && params.disableTools !== true;
+  const mcpRoutingHash = bundleMcpEnabled
+    ? hashCliSessionText(
+        JSON.stringify({
+          accountId: params.agentAccountId ?? "",
+          messageChannel: params.messageChannel ?? params.messageProvider ?? "",
+          messageTo: params.messageTo ?? "",
+          threadId: params.messageThreadId == null ? "" : String(params.messageThreadId),
+          currentChannelId: params.currentChannelId ?? params.messageTo ?? "",
+          senderIsOwner: params.senderIsOwner === true,
+        }),
+      )
     : undefined;
-  if (backendResolved.bundleMcp && !mcpLoopbackRuntime) {
+  let mcpLoopbackRuntime = bundleMcpEnabled ? prepareDeps.getActiveMcpLoopbackRuntime() : undefined;
+  if (bundleMcpEnabled && !mcpLoopbackRuntime) {
     try {
       await prepareDeps.ensureMcpLoopbackServer();
     } catch (error) {
@@ -177,7 +188,7 @@ export async function prepareCliRunContext(
     mcpLoopbackRuntime = prepareDeps.getActiveMcpLoopbackRuntime();
   }
   const preparedBackend = await prepareCliBundleMcpConfig({
-    enabled: backendResolved.bundleMcp,
+    enabled: bundleMcpEnabled,
     mode: backendResolved.bundleMcpMode,
     backend: backendResolved.config,
     workspaceDir,
@@ -194,7 +205,12 @@ export async function prepareCliRunContext(
           OPENCLAW_MCP_AGENT_ID: sessionAgentId ?? "",
           OPENCLAW_MCP_ACCOUNT_ID: params.agentAccountId ?? "",
           OPENCLAW_MCP_SESSION_KEY: params.sessionKey ?? "",
+          OPENCLAW_MCP_RUN_ID: params.runId ?? "",
           OPENCLAW_MCP_MESSAGE_CHANNEL: params.messageChannel ?? params.messageProvider ?? "",
+          OPENCLAW_MCP_MESSAGE_TO: params.messageTo ?? "",
+          OPENCLAW_MCP_THREAD_ID:
+            params.messageThreadId == null ? "" : String(params.messageThreadId),
+          OPENCLAW_MCP_CURRENT_CHANNEL_ID: params.currentChannelId ?? params.messageTo ?? "",
         }
       : undefined,
     warn: (message) => cliBackendLog.warn(message),
@@ -256,6 +272,7 @@ export async function prepareCliRunContext(
         extraSystemPromptHash,
         mcpConfigHash: preparedBackendFinal.mcpConfigHash,
         mcpResumeHash: preparedBackendFinal.mcpResumeHash,
+        mcpRoutingHash,
       })
     : params.cliSessionId
       ? { sessionId: params.cliSessionId }
@@ -343,7 +360,7 @@ export async function prepareCliRunContext(
         modelId,
         messageProvider: params.messageProvider,
         trigger: params.trigger,
-        channelId: params.messageChannel ?? params.messageProvider,
+        channelId: params.currentChannelId ?? params.messageChannel ?? params.messageProvider,
       },
       hookRunner,
     });
@@ -425,5 +442,6 @@ export async function prepareCliRunContext(
     authEpoch,
     authEpochVersion: CLI_AUTH_EPOCH_VERSION,
     extraSystemPromptHash,
+    mcpRoutingHash,
   };
 }
