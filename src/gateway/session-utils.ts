@@ -38,6 +38,7 @@ import {
   shouldKeepSubagentRunChildLink,
 } from "../agents/subagent-run-liveness.js";
 import { listThinkingLevelOptions } from "../auto-reply/thinking.js";
+import { getFileStatSnapshot } from "../config/cache-utils.js";
 import { getRuntimeConfig } from "../config/io.js";
 import { resolveAgentModelFallbackValues } from "../config/model-input.js";
 import { resolveStateDir } from "../config/paths.js";
@@ -114,6 +115,7 @@ export type {
   GatewaySessionRow,
   GatewaySessionsDefaults,
   SessionsListResult,
+  SessionsListRpcResult,
   SessionsPatchResult,
   SessionsPreviewEntry,
   SessionsPreviewResult,
@@ -1061,6 +1063,31 @@ export function resolveGatewaySessionThinkingDefault(params: {
       catalog: params.modelCatalog,
     })
   );
+}
+
+/**
+ * Cheap identity for combined session stores: sorted `path:mtime:size` markers.
+ * Used to skip `sessions.list` recomputation when backing files are unchanged.
+ */
+export function collectCombinedSessionStoreStatFingerprint(cfg: OpenClawConfig): string {
+  const storeConfig = cfg.session?.store;
+  const storePaths: string[] =
+    storeConfig && !isStorePathTemplate(storeConfig)
+      ? [resolveStorePath(storeConfig)]
+      : resolveAllAgentSessionStoreTargetsSync(cfg).map((t) => t.storePath);
+
+  const markers: string[] = [];
+  const seen = new Set<string>();
+  for (const storePath of storePaths) {
+    if (seen.has(storePath)) {
+      continue;
+    }
+    seen.add(storePath);
+    const snap = getFileStatSnapshot(storePath);
+    markers.push(snap ? `${storePath}:${snap.mtimeMs}:${snap.sizeBytes}` : `${storePath}:missing`);
+  }
+  markers.sort();
+  return markers.join("\n");
 }
 
 export function getSessionDefaults(
