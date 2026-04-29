@@ -319,6 +319,27 @@ describe("buildSessionEntry", () => {
     expect(assistantLine).toMatch(/^Assistant: \[Wed 2026-03-27 14:47 EDT\]/);
   });
 
+  it("does not corrupt messages containing '<' characters (HTML, generics, comparisons)", async () => {
+    // Regression guard: the old fast-path included `after.includes("<")`, which
+    // triggered `stripLeadingInboundMetadata` for any message with an angle bracket.
+    // Verify that such messages pass through unmodified.
+    const cases = [
+      "Is x < y true when x is 3 and y is 5?",
+      'Render <div class="foo">hello</div> as HTML.',
+      "Use Array<string> for the generic parameter.",
+      "<thinking>Consider the tradeoffs.</thinking>",
+    ];
+    for (const text of cases) {
+      const jsonlLines = [makeUserMessageLine(text)];
+      const filePath = path.join(tmpDir, `angle-bracket-${cases.indexOf(text)}.jsonl`);
+      await fs.writeFile(filePath, jsonlLines.join("\n"));
+      const entry = await buildSessionEntry(filePath);
+      expect(entry).not.toBeNull();
+      // Text must be preserved verbatim (no sentinel stripping side effects)
+      expect(entry!.content).toContain(text.trim());
+    }
+  });
+
   it("strips both DOW timestamp and leading directive tag when both are present", async () => {
     // Channel messages can carry "[DOW YYYY-MM-DD HH:MM TZ] [[reply_to_current]] text".
     // The timestamp must be removed first so the directive-tag regex sees [[...]] at

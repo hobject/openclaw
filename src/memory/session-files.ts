@@ -79,12 +79,13 @@ function stripRawContentMeta(raw: string, role: "user" | "assistant"): string {
     : raw;
 
   // Fast-path for inbound metadata blocks: skip stripping entirely when the text
-  // clearly contains no injected sentinel markers. We check for '<' (XML-style tag
-  // blocks) and both cases of "untrusted" to cover all sentinel variants:
+  // clearly contains no injected sentinel markers.
   //   INBOUND_META_SENTINELS  → all contain "untrusted" (lowercase)
   //   UNTRUSTED_CONTEXT_HEADER → starts with "Untrusted" (capital U)
-  const mightHaveMeta =
-    after.includes("<") || after.includes("untrusted") || after.includes("Untrusted");
+  // The previous `after.includes("<")` check fired on any message containing
+  // HTML, JSX, Go generics, or comparison operators (`x < y`), causing unnecessary
+  // work. Checking only for "untrusted"/"Untrusted" is sufficient and precise.
+  const mightHaveMeta = after.includes("untrusted") || after.includes("Untrusted");
   const afterMeta = mightHaveMeta ? stripLeadingInboundMetadata(after) : after;
 
   if (!afterMeta.includes("[[")) {
