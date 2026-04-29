@@ -89,6 +89,7 @@ type PendingPrompt = {
   disconnectContext?: DisconnectContext;
   resolve: (response: PromptResponse) => void;
   reject: (err: Error) => void;
+  sentMessageId?: string;
   sentTextLength?: number;
   sentText?: string;
   sentThoughtLength?: number;
@@ -181,6 +182,9 @@ type GatewayChatContentBlock = {
   type?: string;
   text?: string;
   thinking?: string;
+  url?: unknown;
+  openUrl?: unknown;
+  uri?: unknown;
 };
 
 type ReplayChunk = {
@@ -356,6 +360,15 @@ function extractReplayChunks(message: GatewayTranscriptMessage): ReplayChunk[] {
       });
       continue;
     }
+    const mediaLinkText =
+      role === "assistant" ? formatGeneratedMediaLinkText(typedBlock) : undefined;
+    if (mediaLinkText) {
+      replayChunks.push({
+        sessionUpdate: "agent_message_chunk",
+        text: mediaLinkText,
+      });
+      continue;
+    }
     if (
       role === "assistant" &&
       typedBlock.type === "thinking" &&
@@ -369,6 +382,73 @@ function extractReplayChunks(message: GatewayTranscriptMessage): ReplayChunk[] {
     }
   }
   return replayChunks;
+}
+
+function stripDisplayControlChars(value: string): string {
+  let result = "";
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if ((code >= 0x00 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)) {
+      continue;
+    }
+    result += char;
+  }
+  return result;
+}
+
+function normalizeDisplayUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const normalized = stripDisplayControlChars(value).trim();
+  return normalized.length > 0 ? normalized : undefined;
+}
+
+function formatGeneratedMediaLinkText(block: GatewayChatContentBlock): string | undefined {
+  if (block.type !== "image") {
+    return undefined;
+  }
+  const url =
+    normalizeDisplayUrl(block.openUrl) ??
+    normalizeDisplayUrl(block.url) ??
+    normalizeDisplayUrl(block.uri);
+  return url ? `Generated image: ${url}` : undefined;
+}
+
+function formatAssistantMessageText(content: GatewayChatContentBlock[] | undefined) {
+  const parts: string[] = [];
+  for (const block of content ?? []) {
+    if (!block || typeof block !== "object" || Array.isArray(block)) {
+      continue;
+    }
+    if (block.type === "text" && typeof block.text === "string" && block.text) {
+      parts.push(block.text);
+      continue;
+    }
+    const mediaLinkText = formatGeneratedMediaLinkText(block);
+    if (mediaLinkText) {
+      parts.push(mediaLinkText);
+    }
+  }
+  const text = parts.join("\n").trimEnd();
+  return text || undefined;
+}
+
+function readGatewayMessageId(messageData: Record<string, unknown>): string | undefined {
+  const openclaw = messageData.__openclaw;
+  if (openclaw && typeof openclaw === "object" && !Array.isArray(openclaw)) {
+    const id = (openclaw as { id?: unknown }).id;
+    if (typeof id === "string" && id.trim()) {
+      return id;
+    }
+  }
+  for (const key of ["messageId", "idempotencyKey"]) {
+    const value = messageData[key];
+    if (typeof value === "string" && value.trim()) {
+      return value;
+    }
+  }
+  return undefined;
 }
 
 function buildSessionMetadata(params: {
@@ -996,6 +1076,14 @@ export class AcpGatewayAgent implements Agent {
     if (!pending) {
       return;
     }
+    const messageId = readGatewayMessageId(messageData);
+    if (messageId && pending.sentMessageId !== messageId) {
+      pending.sentMessageId = messageId;
+      pending.sentTextLength = 0;
+      pending.sentText = undefined;
+      pending.sentThoughtLength = 0;
+      pending.sentThought = undefined;
+    }
 
     const fullThought = content
       ?.filter((block) => block?.type === "thinking")
@@ -1016,11 +1104,7 @@ export class AcpGatewayAgent implements Agent {
       });
     }
 
-    const fullText = content
-      ?.filter((block) => block?.type === "text")
-      .map((block) => block.text ?? "")
-      .join("\n")
-      .trimEnd();
+    const fullText = formatAssistantMessageText(content);
     const sentSoFar = pending.sentTextLength ?? 0;
     if (!fullText || fullText.length <= sentSoFar) {
       return;
