@@ -137,6 +137,7 @@ export type BedrockDiscoveryConfig = {
   refreshInterval?: number;
   defaultContextWindow?: number;
   defaultMaxTokens?: number;
+  modelContextWindowOverrides?: Record<string, number>;
 };
 
 export type DiscoveryToggleConfig = {
