@@ -152,6 +152,7 @@ describe("loadDotEnv", () => {
         vi.spyOn(process, "cwd").mockReturnValue(cwdDir);
         delete process.env.FOO;
         delete process.env.BAR;
+        process.env.OPENCLAW_TEST_CONSOLE = "1";
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
         loadDotEnv({ quiet: true });
