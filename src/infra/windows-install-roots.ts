@@ -92,12 +92,29 @@ function getEnvValueCaseInsensitive(
   return actualKey ? env[actualKey] : undefined;
 }
 
-function getWindowsRegExeCandidates(): readonly string[] {
-  return [path.win32.join(DEFAULT_SYSTEM_ROOT, "System32", "reg.exe")];
+function getWindowsRegExeCandidates(env: Record<string, string | undefined>): readonly string[] {
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  for (const root of [
+    normalizeWindowsInstallRoot(getEnvValueCaseInsensitive(env, "SystemRoot")),
+    normalizeWindowsInstallRoot(getEnvValueCaseInsensitive(env, "WINDIR")),
+    DEFAULT_SYSTEM_ROOT,
+  ]) {
+    if (!root) {
+      continue;
+    }
+    const key = normalizeLowercaseStringOrEmpty(root);
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    candidates.push(path.win32.join(root, "System32", "reg.exe"));
+  }
+  return candidates;
 }
 
-function locateWindowsRegExe(): string | null {
-  for (const candidate of getWindowsRegExeCandidates()) {
+function locateWindowsRegExe(env: Record<string, string | undefined> = process.env): string | null {
+  for (const candidate of getWindowsRegExeCandidates(env)) {
     if (isReadableFileFn(candidate)) {
       return candidate;
     }
