@@ -28,6 +28,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Outbound/delivery: classify Telegram `message is too long`, `content_too_large`, `text must be no longer than`, `payload too large`, `unauthorized: bot token`, `forbidden: not enough rights/banned`, `channel not found`, and `thread not found` errors as permanent in the delivery-queue recovery path so payload-size and auth failures no longer retry indefinitely and instead move immediately to `failed/`. Fixes #74321. Thanks @neonpixel-dev.
 - Plugins/runtime-deps: add `openclaw plugins deps` inspection and repair with script-free package-manager defaults shared across plugin installers, so operators can repair missing bundled runtime deps without corrupting JSON output or blocking unrelated conflict-free deps. Thanks @vincentkoc.
 - Agents/sessions: emit a terminal lifecycle backstop when embedded timeout/error turns return without `agent_end`, so Gateway sessions no longer stay stuck in `running` after failover surfaces a timeout. Fixes #74607. Thanks @millerc79.
 - Gateway/diagnostics: include stuck-session reason hints and recovery skip causes in warnings, so operators can tell whether a lane is waiting on active work, queued work, or stale bookkeeping. Thanks @vincentkoc.
