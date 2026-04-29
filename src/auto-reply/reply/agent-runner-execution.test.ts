@@ -385,6 +385,92 @@ describe("buildContextOverflowRecoveryText", () => {
     expect(text).toContain("reserveTokensFloor");
     expect(text).not.toContain("heartbeat model bleed");
   });
+
+  it("uses 100k reserveTokensFloor for models with 1M+ context window", () => {
+    const text = buildContextOverflowRecoveryText({
+      cfg: {
+        models: {
+          providers: {
+            openrouter: {
+              baseUrl: "https://openrouter.test",
+              models: [makeTestModel("test-model-1m", 1_000_000)],
+            },
+          },
+        },
+      },
+      primaryProvider: "openrouter",
+      primaryModel: "test-model-1m",
+    });
+
+    expect(text).toContain("100,000");
+  });
+
+  it("uses 50k reserveTokensFloor for models with 200k+ context window", () => {
+    const text = buildContextOverflowRecoveryText({
+      cfg: {
+        models: {
+          providers: {
+            openrouter: {
+              baseUrl: "https://openrouter.test",
+              models: [makeTestModel("test-model-200k", 200_000)],
+            },
+          },
+        },
+      },
+      primaryProvider: "openrouter",
+      primaryModel: "test-model-200k",
+    });
+
+    expect(text).toContain("50,000");
+  });
+
+  it("uses 35k reserveTokensFloor for models with 100k+ context window", () => {
+    const text = buildContextOverflowRecoveryText({
+      cfg: {
+        models: {
+          providers: {
+            openrouter: {
+              baseUrl: "https://openrouter.test",
+              models: [makeTestModel("test-model-100k", 100_000)],
+            },
+          },
+        },
+      },
+      primaryProvider: "openrouter",
+      primaryModel: "test-model-100k",
+    });
+
+    expect(text).toContain("35,000");
+  });
+
+  it("uses 20k reserveTokensFloor for models with < 100k context window", () => {
+    const text = buildContextOverflowRecoveryText({
+      cfg: {
+        models: {
+          providers: {
+            openrouter: {
+              baseUrl: "https://openrouter.test",
+              models: [makeTestModel("test-model-32k", 32_768)],
+            },
+          },
+        },
+      },
+      primaryProvider: "openrouter",
+      primaryModel: "test-model-32k",
+    });
+
+    expect(text).toContain("20,000");
+  });
+
+  it("uses 20k reserveTokensFloor when model context window is unknown (empty cfg)", () => {
+    const text = buildContextOverflowRecoveryText({
+      cfg: {},
+      primaryProvider: "openrouter",
+      primaryModel: "some-unknown-model",
+    });
+
+    expect(text).toContain("20,000");
+  });
 });
 
 describe("runAgentTurnWithFallback", () => {
