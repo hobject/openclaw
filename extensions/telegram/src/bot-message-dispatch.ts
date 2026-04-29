@@ -38,6 +38,7 @@ import {
   findModelInCatalog,
   loadModelCatalog,
   modelSupportsVision,
+  resolveAgentConfig,
   resolveAgentDir,
   resolveDefaultModelForAgent,
 } from "./bot-message-dispatch.agent.runtime.js";
@@ -195,8 +196,18 @@ function resolveTelegramReasoningLevel(params: {
   telegramDeps: TelegramBotDeps;
 }): TelegramReasoningLevel {
   const { cfg, sessionKey, agentId, telegramDeps } = params;
+
+  // Resolve config-driven default using the shared normalized resolver so that
+  // agent IDs are matched case-insensitively (matching routing behaviour).
+  // Precedence: per-agent reasoningDefault → global agents.defaults.reasoningDefault → "off".
+  const agentDefault = resolveAgentConfig(cfg, agentId)?.reasoningDefault;
+  const globalDefault = cfg.agents?.defaults?.reasoningDefault;
+  const rawDefault = agentDefault ?? globalDefault;
+  const configDefault: TelegramReasoningLevel =
+    rawDefault === "on" || rawDefault === "stream" || rawDefault === "off" ? rawDefault : "off";
+
   if (!sessionKey) {
-    return "off";
+    return configDefault;
   }
   try {
     const storePath = telegramDeps.resolveStorePath(cfg.session?.store, { agentId });
@@ -205,13 +216,13 @@ function resolveTelegramReasoningLevel(params: {
     });
     const entry = resolveSessionStoreEntry({ store, sessionKey }).existing;
     const level = entry?.reasoningLevel;
-    if (level === "on" || level === "stream") {
+    if (level === "on" || level === "stream" || level === "off") {
       return level;
     }
   } catch {
     // Fall through to default.
   }
-  return "off";
+  return configDefault;
 }
 
 const MAX_PROGRESS_MARKDOWN_TEXT_CHARS = 300;
