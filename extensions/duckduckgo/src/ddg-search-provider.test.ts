@@ -151,6 +151,12 @@ describe("duckduckgo web search provider", () => {
     expect(ddgClientTesting.decodeHtmlEntities("Fish &amp; Chips&nbsp;&hellip; &#39;ok&#39;")).toBe(
       "Fish & Chips ... 'ok'",
     );
+    expect(ddgClientTesting.decodeHtmlEntities("smile &#128512; &#x1f600;")).toBe(
+      "smile \u{1F600} \u{1F600}",
+    );
+    expect(ddgClientTesting.decodeHtmlEntities("bad &#9999999999; &#x110000; ok")).toBe(
+      "bad &#9999999999; &#x110000; ok",
+    );
   });
 
   it("parses results when href appears before class", () => {
@@ -173,6 +179,21 @@ describe("duckduckgo web search provider", () => {
         title: "Direct result",
         url: "https://example.org/direct",
         snippet: "Second snippet",
+      },
+    ]);
+  });
+
+  it("preserves invalid numeric entities while parsing results", () => {
+    const html = `
+      <a class="result__a" href="https://example.com/?q=&#9999999999;">Bad &#x110000;</a>
+      <a class="result__snippet">Snippet &#128512;</a>
+    `;
+
+    expect(ddgClientTesting.parseDuckDuckGoHtml(html)).toEqual([
+      {
+        title: "Bad &#x110000;",
+        url: "https://example.com/?q=&#9999999999;",
+        snippet: "Snippet \u{1F600}",
       },
     ]);
   });
