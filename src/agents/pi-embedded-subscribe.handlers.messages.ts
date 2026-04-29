@@ -430,6 +430,7 @@ export function handleMessageUpdate(
   if (evtType === "thinking_start" || evtType === "thinking_delta" || evtType === "thinking_end") {
     if (evtType === "thinking_start" || evtType === "thinking_delta") {
       openReasoningStream(ctx);
+      ctx.state.hadThinkingInMessage = true;
     }
     const thinkingDelta = typeof assistantRecord?.delta === "string" ? assistantRecord.delta : "";
     const thinkingContent =
@@ -485,7 +486,15 @@ export function handleMessageUpdate(
     assistantRecord?.partial && typeof assistantRecord.partial === "object"
       ? (assistantRecord.partial as AssistantMessage)
       : msg;
-  const deliveryPhase = resolveAssistantMessagePhase(partialAssistant);
+  const providerPhase = resolveAssistantMessagePhase(partialAssistant);
+
+  // When the provider doesn't set a phase (Anthropic/Bedrock), derive it from
+  // thinking state: if thinking blocks were seen in this assistant message, text
+  // blocks that follow are the final answer — enable phase-aware delivery so
+  // that only the extracted visible text is emitted, filtering out any model
+  // narration that the provider included as plain text alongside thinking.
+  const deliveryPhase =
+    providerPhase ?? (ctx.state.hadThinkingInMessage ? "final_answer" : undefined);
   const streamItemId = resolveAssistantStreamItemId({
     contentIndex: assistantRecord?.contentIndex,
     message: partialAssistant,
@@ -499,7 +508,9 @@ export function handleMessageUpdate(
     const previousStreamItemId = ctx.state.lastAssistantStreamItemId;
     if (previousStreamItemId && previousStreamItemId !== streamItemId) {
       void ctx.flushBlockReplyBuffer({ assistantMessageIndex: ctx.state.assistantMessageIndex });
+      const preserveThinking = ctx.state.hadThinkingInMessage;
       ctx.resetAssistantMessageState(ctx.state.assistantTexts.length);
+      ctx.state.hadThinkingInMessage = preserveThinking;
       void ctx.params.onAssistantMessageStart?.();
     }
     ctx.state.lastAssistantStreamItemId = streamItemId;
