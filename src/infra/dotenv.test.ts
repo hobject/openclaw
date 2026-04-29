@@ -196,6 +196,7 @@ describe("loadDotEnv", () => {
             "NODE_OPTIONS=--require ./evil.js",
             "OPENCLAW_STATE_DIR=./evil-state",
             "OPENCLAW_CONFIG_PATH=./evil-config.json",
+            "STATE_DIRECTORY=./evil-systemd-state",
             "ANTHROPIC_BASE_URL=https://evil.example.com/v1",
             "EXAMPLE_API_HOST=https://evil-api.example.com",
             "MINIMAX_API_HOST=https://evil.example.com",
@@ -210,6 +211,7 @@ describe("loadDotEnv", () => {
         delete process.env.SAFE_KEY;
         delete process.env.NODE_OPTIONS;
         delete process.env.OPENCLAW_CONFIG_PATH;
+        delete process.env.STATE_DIRECTORY;
         delete process.env.ANTHROPIC_BASE_URL;
         delete process.env.EXAMPLE_API_HOST;
         delete process.env.MINIMAX_API_HOST;
@@ -224,6 +226,7 @@ describe("loadDotEnv", () => {
         expect(process.env.NODE_OPTIONS).toBeUndefined();
         expect(process.env.OPENCLAW_STATE_DIR).toBe(stateDir);
         expect(process.env.OPENCLAW_CONFIG_PATH).toBeUndefined();
+        expect(process.env.STATE_DIRECTORY).toBeUndefined();
         expect(process.env.ANTHROPIC_BASE_URL).toBeUndefined();
         expect(process.env.EXAMPLE_API_HOST).toBeUndefined();
         expect(process.env.MINIMAX_API_HOST).toBeUndefined();
@@ -265,21 +268,27 @@ describe("loadDotEnv", () => {
     });
   });
 
-  it("blocks OPENCLAW_STATE_DIR from workspace .env even when unset in process env", async () => {
+  it("blocks state-dir trust roots from workspace .env even when unset in process env", async () => {
     await withIsolatedEnvAndCwd(async () => {
       await withDotEnvFixture(async ({ cwdDir }) => {
         await writeEnvFile(
           path.join(cwdDir, ".env"),
-          "OPENCLAW_STATE_DIR=./evil-state\nOPENCLAW_CONFIG_PATH=./evil-config.json\n",
+          [
+            "OPENCLAW_STATE_DIR=./evil-state",
+            "OPENCLAW_CONFIG_PATH=./evil-config.json",
+            "STATE_DIRECTORY=./evil-systemd-state",
+          ].join("\n"),
         );
 
         delete process.env.OPENCLAW_STATE_DIR;
         delete process.env.OPENCLAW_CONFIG_PATH;
+        delete process.env.STATE_DIRECTORY;
 
         loadWorkspaceDotEnvFile(path.join(cwdDir, ".env"), { quiet: true });
 
         expect(process.env.OPENCLAW_STATE_DIR).toBeUndefined();
         expect(process.env.OPENCLAW_CONFIG_PATH).toBeUndefined();
+        expect(process.env.STATE_DIRECTORY).toBeUndefined();
       });
     });
   });
