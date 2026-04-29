@@ -22444,6 +22444,12 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
                 description:
                   "Resets Tailscale Serve/Funnel state on gateway exit to avoid stale published routes after shutdown. Keep enabled unless another controller manages publish lifecycle outside the gateway.",
               },
+              preserveFunnel: {
+                type: "boolean",
+                title: "Gateway Tailscale Preserve External Funnel",
+                description:
+                  "When mode='serve' and an externally configured Tailscale Funnel route already covers the gateway port, skip re-applying tailscale serve on startup. Lets operators keep Funnel exposure managed outside OpenClaw without losing it across gateway restarts.",
+              },
             },
             additionalProperties: false,
             title: "Gateway Tailscale",
@@ -24742,6 +24748,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
     "gateway.tailscale.resetOnExit": {
       label: "Gateway Tailscale Reset on Exit",
       help: "Resets Tailscale Serve/Funnel state on gateway exit to avoid stale published routes after shutdown. Keep enabled unless another controller manages publish lifecycle outside the gateway.",
+      tags: ["network"],
+    },
+    "gateway.tailscale.preserveFunnel": {
+      label: "Gateway Tailscale Preserve External Funnel",
+      help: "When mode='serve' and an externally configured Tailscale Funnel route already covers the gateway port, skip re-applying tailscale serve on startup. Lets operators keep Funnel exposure managed outside OpenClaw without losing it across gateway restarts.",
       tags: ["network"],
     },
     "gateway.remote": {

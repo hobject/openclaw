@@ -487,6 +487,7 @@ export async function startGatewayServer(
     enqueueSystemEvent(`[${code}] ${message}`, {
       sessionKey: resolveMainSessionKey(cfg),
       contextKey: code,
+      trusted: true,
     });
   };
   const activateRuntimeSecrets = createRuntimeSecretsActivator({
@@ -1113,6 +1114,7 @@ export async function startGatewayServer(
         broadcast,
         tailscaleMode,
         resetOnExit: tailscaleConfig.resetOnExit ?? false,
+        preserveFunnel: tailscaleConfig.preserveFunnel ?? false,
         controlUiBasePath,
         logTailscale,
         gatewayPluginConfigAtStart,
