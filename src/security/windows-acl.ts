@@ -2,6 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_WINDOWS_SYSTEM_ROOT,
+  getWindowsInstallRoots,
   normalizeWindowsInstallRoot,
 } from "../infra/windows-install-roots.js";
 import { runExec } from "../process/exec.js";
@@ -120,6 +121,9 @@ function buildTrustedPrincipals(env?: NodeJS.ProcessEnv): Set<string> {
 function resolveWindowsSystemCommand(command: string, env?: NodeJS.ProcessEnv): string {
   // Never fall back to a bare helper name here; Windows command search can
   // consult the current directory and PATH before the real System32 helper.
+  if (env === undefined || env === process.env) {
+    return path.win32.join(getWindowsInstallRoots().systemRoot, "System32", command);
+  }
   const root =
     [
       normalizeWindowsInstallRoot(env?.SystemRoot),
