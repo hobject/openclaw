@@ -248,36 +248,41 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     : undefined;
 
   if (prepared.isDirectMessage) {
-    const sessionCfg = cfg.session;
-    const storePath = resolveStorePath(sessionCfg?.store, {
-      agentId: route.agentId,
-    });
-    const pinnedMainDmOwner = resolvePinnedMainDmOwnerFromAllowlist({
-      dmScope: cfg.session?.dmScope,
-      allowFrom: ctx.allowFrom,
-      normalizeEntry: normalizeSlackAllowOwnerEntry,
-    });
-    const senderRecipient = normalizeOptionalLowercaseString(message.user);
-    const skipMainUpdate =
-      pinnedMainDmOwner &&
-      senderRecipient &&
-      normalizeOptionalLowercaseString(pinnedMainDmOwner) !== senderRecipient;
-    if (skipMainUpdate) {
-      logVerbose(
-        `slack: skip main-session last route for ${senderRecipient} (pinned owner ${pinnedMainDmOwner})`,
-      );
+    const dmScope = cfg.session?.dmScope ?? "main";
+    if (dmScope !== "main") {
+      logVerbose(`slack: skip main-session last route for direct message (dmScope=${dmScope})`);
     } else {
-      await updateLastRoute({
-        storePath,
-        sessionKey: route.mainSessionKey,
-        deliveryContext: {
-          channel: "slack",
-          to: `user:${message.user}`,
-          accountId: route.accountId,
-          threadId: prepared.ctxPayload.MessageThreadId,
-        },
-        ctx: prepared.ctxPayload,
+      const sessionCfg = cfg.session;
+      const storePath = resolveStorePath(sessionCfg?.store, {
+        agentId: route.agentId,
       });
+      const pinnedMainDmOwner = resolvePinnedMainDmOwnerFromAllowlist({
+        dmScope: cfg.session?.dmScope,
+        allowFrom: ctx.allowFrom,
+        normalizeEntry: normalizeSlackAllowOwnerEntry,
+      });
+      const senderRecipient = normalizeOptionalLowercaseString(message.user);
+      const skipMainUpdate =
+        pinnedMainDmOwner &&
+        senderRecipient &&
+        normalizeOptionalLowercaseString(pinnedMainDmOwner) !== senderRecipient;
+      if (skipMainUpdate) {
+        logVerbose(
+          `slack: skip main-session last route for ${senderRecipient} (pinned owner ${pinnedMainDmOwner})`,
+        );
+      } else {
+        await updateLastRoute({
+          storePath,
+          sessionKey: route.mainSessionKey,
+          deliveryContext: {
+            channel: "slack",
+            to: `user:${message.user}`,
+            accountId: route.accountId,
+            threadId: prepared.ctxPayload.MessageThreadId,
+          },
+          ctx: prepared.ctxPayload,
+        });
+      }
     }
   }
 

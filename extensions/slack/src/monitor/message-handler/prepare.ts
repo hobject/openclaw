@@ -738,39 +738,42 @@ export async function prepareSlackMessage(params: {
     OriginatingTo: slackTo,
     NativeChannelId: message.channel,
   }) satisfies FinalizedMsgContext;
-  const pinnedMainDmOwner = isDirectMessage
-    ? resolvePinnedMainDmOwnerFromAllowlist({
-        dmScope: cfg.session?.dmScope,
-        allowFrom: ctx.allowFrom,
-        normalizeEntry: normalizeSlackAllowOwnerEntry,
-      })
-    : null;
+  const isMainDmScope = (cfg.session?.dmScope ?? "main") === "main";
+  const pinnedMainDmOwner =
+    isDirectMessage && isMainDmScope
+      ? resolvePinnedMainDmOwnerFromAllowlist({
+          dmScope: cfg.session?.dmScope,
+          allowFrom: ctx.allowFrom,
+          normalizeEntry: normalizeSlackAllowOwnerEntry,
+        })
+      : null;
 
   await recordInboundSession({
     storePath,
     sessionKey,
     ctx: ctxPayload,
-    updateLastRoute: isDirectMessage
-      ? {
-          sessionKey: route.mainSessionKey,
-          channel: "slack",
-          to: `user:${message.user}`,
-          accountId: route.accountId,
-          threadId: threadContext.messageThreadId,
-          mainDmOwnerPin:
-            pinnedMainDmOwner && message.user
-              ? {
-                  ownerRecipient: pinnedMainDmOwner,
-                  senderRecipient: normalizeLowercaseStringOrEmpty(message.user),
-                  onSkip: ({ ownerRecipient, senderRecipient }) => {
-                    logVerbose(
-                      `slack: skip main-session last route for ${senderRecipient} (pinned owner ${ownerRecipient})`,
-                    );
-                  },
-                }
-              : undefined,
-        }
-      : undefined,
+    updateLastRoute:
+      isDirectMessage && isMainDmScope
+        ? {
+            sessionKey: route.mainSessionKey,
+            channel: "slack",
+            to: `user:${message.user}`,
+            accountId: route.accountId,
+            threadId: threadContext.messageThreadId,
+            mainDmOwnerPin:
+              pinnedMainDmOwner && message.user
+                ? {
+                    ownerRecipient: pinnedMainDmOwner,
+                    senderRecipient: normalizeLowercaseStringOrEmpty(message.user),
+                    onSkip: ({ ownerRecipient, senderRecipient }) => {
+                      logVerbose(
+                        `slack: skip main-session last route for ${senderRecipient} (pinned owner ${ownerRecipient})`,
+                      );
+                    },
+                  }
+                : undefined,
+          }
+        : undefined,
     onRecordError: (err) => {
       ctx.logger.warn(
         {
