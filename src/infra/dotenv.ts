@@ -72,10 +72,7 @@ const BLOCKED_WORKSPACE_DOTENV_KEYS = new Set([
   "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH",
   "SYNOLOGY_CHAT_INCOMING_URL",
   "SYNOLOGY_NAS_HOST",
-  // Windows helper roots affect command resolution for audit/repair flows.
-  "SYSTEMROOT",
   "UV_PYTHON",
-  "WINDIR",
 ]);
 
 // Block endpoint redirection for any service without overfitting per-provider names.
