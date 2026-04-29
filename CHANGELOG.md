@@ -22,6 +22,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Agents/Claude CLI: extend identity-only auth-epoch hashing to the token credential branch and the static-token auth-profile path, so token rotation and transient partial keychain reads (where `refreshToken` is briefly missing) no longer flip the auth-epoch and force `cli session reset: reason=auth-epoch` on every active claude-cli conversation. Mirrors the OAuth pattern from `1ff461fe7b` and `3eb6edc67c` and the Gemini extension from #71076. Fixes #74312. Thanks @aderius.
 - Exec: reject invalid per-call `host` values instead of silently falling back to the default target, so hostname-like values fail before commands run. Fixes #74426. Thanks @scr00ge-00 and @vyctorbrzezowski.
 - Build/Gateway: route restart, shutdown, respawn, diagnostics, command-queue cleanup, and runtime cleanup through one stable gateway lifecycle runtime entry so rebuilt packages do not strand long-running gateways on stale hashed chunks. Carries forward #73964. Thanks @pashpashpash.
 - Memory/wiki: keep broad shared-source and generated related-link blocks from turning every page into a search hit, cap noisy backlinks, support all-term searches such as people-routing queries, and prefer readable page body snippets over generated metadata. Thanks @vincentkoc.
