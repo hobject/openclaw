@@ -6,6 +6,7 @@ import type { OpenClawConfig } from "../../config/config.js";
 let mockStore: AuthProfileStore;
 let mockAllowedProfiles: string[];
 const loadModelCatalogMock = vi.fn<() => Promise<ModelCatalogEntry[]>>(async () => []);
+const ensureAuthProfileStoreMock = vi.fn<(agentDir?: string) => AuthProfileStore>(() => mockStore);
 
 const resolveAuthProfileOrderMock = vi.fn(() => mockAllowedProfiles);
 const resolveAuthProfileEligibilityMock = vi.fn(() => ({
@@ -61,7 +62,7 @@ vi.mock("./shared.js", () => ({
 }));
 
 vi.mock("../../agents/auth-profiles.js", () => ({
-  ensureAuthProfileStore: () => mockStore,
+  ensureAuthProfileStore: ensureAuthProfileStoreMock,
   listProfilesForProvider: (_store: AuthProfileStore, provider: string) =>
     Object.entries(mockStore.profiles)
       .filter(
@@ -192,6 +193,7 @@ describe("buildProbeTargets reason codes", () => {
     resolveAuthProfileOrderMock.mockClear();
     resolveAuthProfileEligibilityMock.mockClear();
     resolveSecretRefStringMock.mockReset();
+    ensureAuthProfileStoreMock.mockClear();
     resolveSecretRefStringMock.mockResolvedValue("resolved-secret");
     resolveAuthProfileEligibilityMock.mockReturnValue({
       eligible: false,
@@ -321,5 +323,27 @@ describe("buildProbeTargets reason codes", () => {
         }),
       );
     });
+  });
+
+  it("loads auth profiles from the scoped agent dir when one is provided", async () => {
+    mockStore = {
+      version: 1,
+      profiles: {},
+      order: {},
+    };
+
+    await buildProbeTargets({
+      cfg: {} as OpenClawConfig,
+      agentDir: "/tmp/openclaw-agent-jeremiah",
+      providers: ["anthropic"],
+      modelCandidates: ["anthropic/claude-sonnet-4-6"],
+      options: {
+        timeoutMs: 5_000,
+        concurrency: 1,
+        maxTokens: 16,
+      },
+    });
+
+    expect(ensureAuthProfileStoreMock).toHaveBeenCalledWith("/tmp/openclaw-agent-jeremiah");
   });
 });

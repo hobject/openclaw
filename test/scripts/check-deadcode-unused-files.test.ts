@@ -29,6 +29,18 @@ left-pad: package.json
     ]);
   });
 
+  it("ignores warning and progress noise that is not a path:path Knip row", () => {
+    expect(
+      parseKnipCompactUnusedFiles(`
+(node:12345) ExperimentalWarning: glob is an experimental feature and might change at any time
+Packages: +21
+src/b.ts: src/b.ts
+left-pad: package.json
+src/a.ts: src/a.ts
+`),
+    ).toEqual(["src/a.ts", "src/b.ts"]);
+  });
+
   it("reports unexpected and stale allowlist entries", () => {
     expect(
       compareUnusedFilesToAllowlist(["src/a.ts", "src/new.ts"], ["src/a.ts", "src/old.ts"]),

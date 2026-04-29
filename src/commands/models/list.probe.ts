@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
-import { resolveOpenClawAgentDir } from "../../agents/agent-paths.js";
-import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../../agents/agent-scope.js";
+import { resolveAgentWorkspaceDir } from "../../agents/agent-scope.js";
 import {
   type AuthProfileCredential,
   type AuthProfileEligibilityReasonCode,
@@ -249,12 +248,13 @@ async function maybeResolveUnresolvedRefIssue(params: {
 
 export async function buildProbeTargets(params: {
   cfg: OpenClawConfig;
+  agentDir?: string;
   providers: string[];
   modelCandidates: string[];
   options: AuthProbeOptions;
 }): Promise<{ targets: AuthProbeTarget[]; results: AuthProbeResult[] }> {
-  const { cfg, providers, modelCandidates, options } = params;
-  const store = ensureAuthProfileStore();
+  const { cfg, agentDir, providers, modelCandidates, options } = params;
+  const store = ensureAuthProfileStore(agentDir);
   const providerFilter = options.provider?.trim();
   const providerFilterKey = providerFilter ? normalizeProviderId(providerFilter) : null;
   const profileFilter = new Set((options.profileIds ?? []).map((id) => id.trim()).filter(Boolean));
@@ -494,17 +494,16 @@ async function probeTarget(params: {
 
 async function runTargetsWithConcurrency(params: {
   cfg: OpenClawConfig;
+  agentId: string;
+  agentDir: string;
   targets: AuthProbeTarget[];
   timeoutMs: number;
   maxTokens: number;
   concurrency: number;
   onProgress?: (update: { completed: number; total: number; label?: string }) => void;
 }): Promise<AuthProbeResult[]> {
-  const { cfg, targets, timeoutMs, maxTokens, onProgress } = params;
+  const { cfg, agentId, agentDir, targets, timeoutMs, maxTokens, onProgress } = params;
   const concurrency = Math.max(1, Math.min(targets.length || 1, params.concurrency));
-
-  const agentId = resolveDefaultAgentId(cfg);
-  const agentDir = resolveOpenClawAgentDir();
   const workspaceDir = resolveAgentWorkspaceDir(cfg, agentId) ?? resolveDefaultAgentWorkspaceDir();
   const sessionDir = resolveSessionTranscriptsDirForAgent(agentId);
 
@@ -550,6 +549,8 @@ async function runTargetsWithConcurrency(params: {
 
 export async function runAuthProbes(params: {
   cfg: OpenClawConfig;
+  agentId: string;
+  agentDir: string;
   providers: string[];
   modelCandidates: string[];
   options: AuthProbeOptions;
@@ -558,6 +559,7 @@ export async function runAuthProbes(params: {
   const startedAt = Date.now();
   const plan = await buildProbeTargets({
     cfg: params.cfg,
+    agentDir: params.agentDir,
     providers: params.providers,
     modelCandidates: params.modelCandidates,
     options: params.options,
@@ -569,6 +571,8 @@ export async function runAuthProbes(params: {
   const results = totalTargets
     ? await runTargetsWithConcurrency({
         cfg: params.cfg,
+        agentId: params.agentId,
+        agentDir: params.agentDir,
         targets: plan.targets,
         timeoutMs: params.options.timeoutMs,
         maxTokens: params.options.maxTokens,

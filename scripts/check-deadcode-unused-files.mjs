@@ -50,7 +50,14 @@ export function parseKnipCompactUnusedFiles(output) {
     if (sawUnusedFilesSection && !inUnusedFilesSection) {
       continue;
     }
-    files.push(line.slice(separatorIndex + 2).trim());
+    const file = line.slice(separatorIndex + 2).trim();
+    if (
+      !file ||
+      normalizeRepoPath(line.slice(0, separatorIndex).trim()) !== normalizeRepoPath(file)
+    ) {
+      continue;
+    }
+    files.push(file);
   }
 
   return uniqueSorted(files);
