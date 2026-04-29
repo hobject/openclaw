@@ -267,6 +267,9 @@ class MemoryDB {
 // Embeddings
 // ============================================================================
 
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 10_000;
+const DEFAULT_EMBEDDING_MAX_RETRIES = 1;
+
 type Embeddings = {
   embed(text: string, options?: { timeoutMs?: number }): Promise<number[]>;
 };
@@ -279,8 +282,15 @@ class OpenAiCompatibleEmbeddings implements Embeddings {
     private model: string,
     baseUrl?: string,
     private dimensions?: number,
+    timeoutMs?: number,
+    maxRetries?: number,
   ) {
-    this.client = new OpenAI({ apiKey, baseURL: baseUrl });
+    this.client = new OpenAI({
+      apiKey,
+      baseURL: baseUrl,
+      timeout: timeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS,
+      maxRetries: maxRetries ?? DEFAULT_EMBEDDING_MAX_RETRIES,
+    });
   }
 
   async embed(text: string, options?: { timeoutMs?: number }): Promise<number[]> {
@@ -387,9 +397,9 @@ async function runWithTimeout<T>(params: {
 }
 
 function createEmbeddings(api: OpenClawPluginApi, cfg: MemoryConfig): Embeddings {
-  const { provider, model, dimensions, apiKey, baseUrl } = cfg.embedding;
+  const { provider, model, dimensions, apiKey, baseUrl, timeoutMs, maxRetries } = cfg.embedding;
   if (provider === "openai" && apiKey) {
-    return new OpenAiCompatibleEmbeddings(apiKey, model, baseUrl, dimensions);
+    return new OpenAiCompatibleEmbeddings(apiKey, model, baseUrl, dimensions, timeoutMs, maxRetries);
   }
   return new ProviderAdapterEmbeddings(api, cfg.embedding);
 }
