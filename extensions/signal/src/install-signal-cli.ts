@@ -273,6 +273,7 @@ async function installSignalCliFromRelease(runtime: RuntimeEnv): Promise<SignalI
   } finally {
     await release();
   }
+
   const version = payload.tag_name?.replace(/^v/, "") ?? "unknown";
   const assets = payload.assets ?? [];
   const asset = pickAsset(assets, process.platform, process.arch);
