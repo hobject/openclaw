@@ -326,6 +326,11 @@ function logOptimizedImage(params: { originalSize: number; optimized: OptimizedI
   );
 }
 
+function isImageInputGuardError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /pixel input limit|unable to determine image dimensions/i.test(message);
+}
+
 async function optimizeImageWithFallback(params: {
   buffer: Buffer;
   cap: number;
@@ -391,7 +396,28 @@ async function loadWebMediaInternal(
     meta?: { contentType?: string; fileName?: string },
   ) => {
     const originalSize = buffer.length;
-    const optimized = await optimizeImageWithFallback({ buffer, cap, meta });
+    let optimized: OptimizedImage;
+    try {
+      optimized = await optimizeImageWithFallback({ buffer, cap, meta });
+    } catch (err) {
+      if (isImageInputGuardError(err)) {
+        throw err;
+      }
+      if (buffer.length <= cap && !isHeicSource(meta ?? {})) {
+        if (shouldLogVerbose()) {
+          logVerbose(
+            `Image optimization failed; sending original ${formatMb(buffer.length)}MB image because it is under the ${formatMb(cap, 0)}MB cap: ${String(err)}`,
+          );
+        }
+        return {
+          buffer,
+          contentType: meta?.contentType,
+          kind: "image" as const,
+          fileName: meta?.fileName,
+        };
+      }
+      throw err;
+    }
     logOptimizedImage({ originalSize, optimized });
 
     if (optimized.buffer.length > cap) {
@@ -616,9 +642,13 @@ export async function optimizeImageToJpeg(
     resizeSide: number;
     quality: number;
   } | null = null;
+  let attempts = 0;
+  let failures = 0;
+  let lastError: unknown;
 
   for (const side of sides) {
     for (const quality of qualities) {
+      attempts += 1;
       try {
         const out = await resizeToJpeg({
           buffer: source,
@@ -638,7 +668,12 @@ export async function optimizeImageToJpeg(
             quality,
           };
         }
-      } catch {
+      } catch (err) {
+        if (isImageInputGuardError(err)) {
+          throw err;
+        }
+        failures += 1;
+        lastError = err;
         // Continue trying other size/quality combinations
       }
     }
@@ -653,7 +688,14 @@ export async function optimizeImageToJpeg(
     };
   }
 
-  throw new Error("Failed to optimize image");
+  const causeMessage = lastError instanceof Error ? lastError.message : String(lastError);
+  const details = lastError ? `: ${causeMessage}` : "";
+  throw new Error(
+    `Failed to optimize image after ${attempts} attempts (${failures} failures)${details}`,
+    {
+      cause: lastError,
+    },
+  );
 }
 
 export { optimizeImageToPng };
