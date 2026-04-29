@@ -129,7 +129,7 @@ function setOwningProviderManifestPluginsWithWorkspace() {
 function createProviderRegistrySnapshotFixture(): PluginRegistrySnapshot {
   const manifestRegistry = loadPluginManifestRegistryMock();
   const plugins = manifestRegistry.plugins.map((plugin) => {
-    const entry: PluginRegistrySnapshot["plugins"][number] = {
+    const snapshotPlugin = {
       pluginId: plugin.id,
       manifestPath: plugin.manifestPath,
       manifestHash: `test-${plugin.id}`,
@@ -147,9 +147,9 @@ function createProviderRegistrySnapshotFixture(): PluginRegistrySnapshot {
       compat: [],
     };
     if (plugin.enabledByDefault === true) {
-      entry.enabledByDefault = true;
+      Object.assign(snapshotPlugin, { enabledByDefault: true });
     }
-    return entry;
+    return snapshotPlugin;
   });
 
   return {
