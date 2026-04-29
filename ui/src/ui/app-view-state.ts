@@ -81,6 +81,7 @@ export type AppViewState = {
   assistantAgentId: string | null;
   userName?: string | null;
   userAvatar?: string | null;
+  chatAttachmentMaxBytes: number | null;
   localMediaPreviewRoots: string[];
   embedSandboxMode: EmbedSandboxMode;
   allowExternalEmbedUrls: boolean;
