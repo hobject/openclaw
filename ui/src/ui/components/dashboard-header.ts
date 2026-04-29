@@ -10,7 +10,7 @@ export class DashboardHeader extends LitElement {
   @property() tab: Tab = "overview";
   @property() basePath = "";
 
-  private readonly handleOverviewClick = (event: MouseEvent): void => {
+  private readonly handleOverviewClick = (event: MouseEvent) => {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
