@@ -296,6 +296,23 @@ describe("loadDotEnv", () => {
     });
   });
 
+  it.each(["systemroot", "SystemRoot", "SYSTEMROOT", "windir", "WINDIR"])(
+    "blocks %s from workspace .env",
+    async (key) => {
+      await withIsolatedEnvAndCwd(async () => {
+        await withDotEnvFixture(async ({ cwdDir }) => {
+          await writeEnvFile(path.join(cwdDir, ".env"), `${key}=.\\fake-root\n`);
+
+          delete process.env[key];
+
+          loadWorkspaceDotEnvFile(path.join(cwdDir, ".env"), { quiet: true });
+
+          expect(process.env[key]).toBeUndefined();
+        });
+      });
+    },
+  );
+
   it("blocks path-override vars (OPENCLAW_AGENT_DIR, OPENCLAW_BUNDLED_PLUGINS_DIR, PI_CODING_AGENT_DIR, OPENCLAW_OAUTH_DIR) from workspace .env", async () => {
     await withIsolatedEnvAndCwd(async () => {
       await withDotEnvFixture(async ({ base, cwdDir }) => {
