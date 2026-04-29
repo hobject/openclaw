@@ -144,8 +144,28 @@ describe("profile portability", () => {
       await fs.mkdir(path.join(stateDir, "media"), { recursive: true });
       await fs.writeFile(path.join(stateDir, "media", "image.png"), "not-exported");
       await writeJson(path.join(stateDir, "plugins", "installs.json"), {
-        plugins: [],
-        installRecords: { "memory-core": { source: "npm", spec: "memory-core" } },
+        plugins: [
+          {
+            pluginId: "memory-core",
+            manifestPath: path.join(stateDir, "plugins", "cache", "memory-core", "plugin.json"),
+            rootDir: path.join(stateDir, "plugins", "cache", "memory-core"),
+          },
+        ],
+        installRecords: {
+          "memory-core": {
+            source: "npm",
+            spec: "memory-core",
+            sourcePath: path.join(stateDir, "plugins", "sources", "memory-core"),
+            installPath: path.join(stateDir, "plugins", "cache", "memory-core"),
+            installedAt: "2026-04-28T00:00:00.000Z",
+          },
+          "local-only": {
+            source: "path",
+            spec: path.join(tempHome.home, "private-plugin"),
+            sourcePath: path.join(tempHome.home, "private-plugin"),
+            installPath: path.join(stateDir, "plugins", "cache", "local-only"),
+          },
+        },
       });
       await writeJson(path.join(stateDir, "agents", "main", "agent", "auth-profiles.json"), {
         version: 1,
@@ -177,6 +197,29 @@ describe("profile portability", () => {
       );
       const configAsset = manifest.assets.find((asset) => asset.kind === "config");
       expect(configAsset?.archivePath).toContain("payload/config/openclaw.json");
+      const pluginPayloadRaw = await readArchiveEntry(
+        result.archivePath,
+        "/payload/plugins/installs.json",
+      );
+      expect(pluginPayloadRaw).not.toContain(tempHome.home);
+      expect(pluginPayloadRaw).not.toContain("sourcePath");
+      expect(pluginPayloadRaw).not.toContain("installPath");
+      expect(pluginPayloadRaw).not.toContain("installedAt");
+      expect(pluginPayloadRaw).not.toContain("manifestPath");
+      expect(pluginPayloadRaw).not.toContain("rootDir");
+      const pluginPayload = JSON.parse(pluginPayloadRaw) as {
+        schemaVersion: number;
+        archiveKind: string;
+        records: Record<string, unknown>;
+        plugins?: unknown;
+      };
+      expect(pluginPayload).toMatchObject({
+        schemaVersion: 1,
+        archiveKind: "openclaw-profile",
+        records: { "memory-core": { source: "npm", spec: "memory-core" } },
+      });
+      expect(pluginPayload.records["local-only"]).toBeUndefined();
+      expect(pluginPayload.plugins).toBeUndefined();
     } finally {
       await fs.rm(outputDir, { recursive: true, force: true });
     }
@@ -366,6 +409,13 @@ describe("profile portability", () => {
       expect(targetConfig.agents.defaults.workspace).toBe(targetWorkspace);
       expect(targetConfig.agents.defaults.model).toBe("openai/gpt-5.4");
       expect(targetConfig.plugins?.entries?.["portable-plugin"]).toBeDefined();
+      const targetPluginIndex = JSON.parse(
+        await fs.readFile(path.join(targetState, "plugins", "installs.json"), "utf8"),
+      ) as { installRecords?: Record<string, unknown> };
+      expect(targetPluginIndex.installRecords?.["portable-plugin"]).toMatchObject({
+        source: "npm",
+        spec: "portable-plugin",
+      });
     } finally {
       await fs.rm(outputDir, { recursive: true, force: true });
     }

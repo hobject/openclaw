@@ -28,10 +28,15 @@ They include:
 - Portable config fields: `ui`, `agents`, `skills`, `plugins.entries`, `plugins.slots`, `tools`, `memory`, and `mcp`
 - Agent workspace profile files: `AGENTS.md`, `SOUL.md`, `USER.md`, `IDENTITY.md`, `TOOLS.md`, `HEARTBEAT.md`, `BOOT.md`, and `MEMORY.md`
 - Agent workspace memory files under `memory/**/*.md`
-- Installed plugin records from `plugins/installs.json`, so plugins can be reinstalled on the target machine
+- Portable plugin install records projected from `plugins/installs.json`, so supported plugins can be reinstalled or refreshed on the target machine
 
 Agent-local path fields such as `agents.defaults.workspace`, `agents.list[].workspace`, and
 `agents.list[].agentDir` are removed from the exported config.
+
+Plugin registry cache entries are not copied. Profile export only keeps portable install metadata
+for registry-backed sources such as npm, ClawHub, or marketplace records; local `path`/`archive`
+records, cached manifest paths, install paths, timestamps, and generated plugin registry entries
+are omitted.
 
 ## What does not get exported
 
@@ -52,6 +57,8 @@ copying raw sessions or credentials.
 - Existing config fields are not overwritten.
 - Existing workspace files are skipped.
 - Existing plugin install records are skipped.
+- Imported plugin records rebuild the target machine's plugin index instead of copying the
+  source machine's generated plugin registry cache.
 - `--dry-run --json` reports what would be applied and what would be skipped.
 
 If the target machine needs provider credentials, configure them after import with `openclaw configure`

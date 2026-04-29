@@ -12,11 +12,15 @@ import {
   resolveStateDir,
 } from "../config/config.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
+import type { PluginInstallRecord } from "../config/types.plugins.js";
 import { resolveInstalledPluginIndexStorePath } from "../plugins/installed-plugin-index-store-path.js";
+import { refreshPersistedInstalledPluginIndex } from "../plugins/installed-plugin-index-store.js";
 import { resolveRuntimeServiceVersion } from "../version.js";
+import { isBlockedObjectKey } from "./prototype-keys.js";
 
 const PROFILE_ARCHIVE_SCHEMA_VERSION = 1;
 const PROFILE_ARCHIVE_KIND = "openclaw-profile";
+const PROFILE_PLUGIN_INSTALLS_SCHEMA_VERSION = 1;
 const PROFILE_ROOT_FILE_NAMES = [
   "AGENTS.md",
   "SOUL.md",
@@ -59,6 +63,22 @@ const PROFILE_LOCAL_PATH_CONFIG_KEYS = new Set([
   "workingdirectory",
 ]);
 const WINDOWS_ABSOLUTE_ARCHIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
+const PROFILE_PORTABLE_PLUGIN_INSTALL_SOURCES = new Set(["npm", "clawhub", "marketplace"]);
+const PROFILE_PORTABLE_PLUGIN_STRING_FIELDS = [
+  "spec",
+  "version",
+  "resolvedName",
+  "resolvedVersion",
+  "resolvedSpec",
+  "integrity",
+  "shasum",
+  "clawhubPackage",
+  "marketplaceName",
+  "marketplaceSource",
+  "marketplacePlugin",
+] as const;
+const PROFILE_CLAWHUB_FAMILIES = new Set(["code-plugin", "bundle-plugin"]);
+const PROFILE_CLAWHUB_CHANNELS = new Set(["official", "community", "private"]);
 
 type ProfileArchiveAssetKind = "config" | "workspace-file" | "plugin-installs";
 
@@ -105,6 +125,12 @@ type ProfileConfigMergeResult = {
   config: OpenClawConfig;
   appliedPaths: string[];
   skippedPaths: string[];
+};
+
+type ProfilePluginInstallsPayload = {
+  schemaVersion: typeof PROFILE_PLUGIN_INSTALLS_SCHEMA_VERSION;
+  archiveKind: typeof PROFILE_ARCHIVE_KIND;
+  records: Record<string, PluginInstallRecord>;
 };
 
 export type ProfileExportOptions = {
@@ -166,6 +192,161 @@ function cloneConfig<T>(value: T): T {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function formatUnknownForMessage(value: unknown): string {
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    value === null
+  ) {
+    return String(value);
+  }
+  return JSON.stringify(value) ?? typeof value;
+}
+
+function isPortablePluginInstallSource(source: unknown): source is PluginInstallRecord["source"] {
+  return typeof source === "string" && PROFILE_PORTABLE_PLUGIN_INSTALL_SOURCES.has(source);
+}
+
+function isLocalPathLikeValue(value: string): boolean {
+  const normalized = value.trim();
+  if (
+    normalized.startsWith("/") ||
+    normalized.startsWith("~/") ||
+    normalized.startsWith("./") ||
+    normalized.startsWith("../") ||
+    WINDOWS_ABSOLUTE_ARCHIVE_PATH_RE.test(normalized)
+  ) {
+    return true;
+  }
+  try {
+    const parsed = new URL(normalized);
+    return (
+      parsed.protocol === "file:" ||
+      Boolean(parsed.username) ||
+      Boolean(parsed.password) ||
+      Boolean(parsed.search)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readPortablePluginString(
+  record: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  const value = record[key];
+  if (typeof value !== "string" || isLocalPathLikeValue(value)) {
+    return undefined;
+  }
+  return value;
+}
+
+function sanitizePluginInstallRecord(record: unknown): PluginInstallRecord | null {
+  if (!isRecord(record) || !isPortablePluginInstallSource(record.source)) {
+    return null;
+  }
+  const portableRecord: Record<string, unknown> = { source: record.source };
+  for (const key of PROFILE_PORTABLE_PLUGIN_STRING_FIELDS) {
+    const value = readPortablePluginString(record, key);
+    if (value !== undefined) {
+      portableRecord[key] = value;
+    }
+  }
+  if (
+    typeof record.clawhubFamily === "string" &&
+    PROFILE_CLAWHUB_FAMILIES.has(record.clawhubFamily)
+  ) {
+    portableRecord.clawhubFamily = record.clawhubFamily;
+  }
+  if (
+    typeof record.clawhubChannel === "string" &&
+    PROFILE_CLAWHUB_CHANNELS.has(record.clawhubChannel)
+  ) {
+    portableRecord.clawhubChannel = record.clawhubChannel;
+  }
+  const hasPortableIdentity =
+    typeof portableRecord.spec === "string" ||
+    typeof portableRecord.resolvedName === "string" ||
+    typeof portableRecord.clawhubPackage === "string" ||
+    typeof portableRecord.marketplacePlugin === "string";
+  return hasPortableIdentity ? (portableRecord as PluginInstallRecord) : null;
+}
+
+function extractPluginInstallRecordCandidates(parsed: unknown): Record<string, unknown> {
+  if (!isRecord(parsed)) {
+    return {};
+  }
+  if (parsed.archiveKind !== undefined && parsed.archiveKind !== PROFILE_ARCHIVE_KIND) {
+    throw new Error(
+      `Unsupported plugin install records archive kind: ${formatUnknownForMessage(
+        parsed.archiveKind,
+      )}`,
+    );
+  }
+  if (
+    parsed.schemaVersion !== undefined &&
+    parsed.schemaVersion !== PROFILE_PLUGIN_INSTALLS_SCHEMA_VERSION
+  ) {
+    throw new Error(
+      `Unsupported plugin install records schemaVersion: ${formatUnknownForMessage(
+        parsed.schemaVersion,
+      )}`,
+    );
+  }
+  if (isRecord(parsed.records)) {
+    return parsed.records;
+  }
+  if (isRecord(parsed.installRecords)) {
+    return parsed.installRecords;
+  }
+  const records: Record<string, unknown> = {};
+  if (Array.isArray(parsed.plugins)) {
+    for (const entry of parsed.plugins) {
+      if (isRecord(entry) && typeof entry.pluginId === "string" && isRecord(entry.installRecord)) {
+        records[entry.pluginId] = entry.installRecord;
+      }
+    }
+  }
+  return records;
+}
+
+function sanitizePluginInstallRecordsPayload(raw: string): Record<string, PluginInstallRecord> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Plugin install records payload is not valid JSON: ${String(err)}`, {
+      cause: err,
+    });
+  }
+  const records: Record<string, PluginInstallRecord> = {};
+  const candidates = extractPluginInstallRecordCandidates(parsed);
+  for (const [pluginId, record] of Object.entries(candidates).toSorted(([left], [right]) =>
+    left.localeCompare(right),
+  )) {
+    if (isBlockedObjectKey(pluginId)) {
+      continue;
+    }
+    const portableRecord = sanitizePluginInstallRecord(record);
+    if (portableRecord) {
+      records[pluginId] = portableRecord;
+    }
+  }
+  return records;
+}
+
+function buildProfilePluginInstallsPayload(
+  records: Record<string, PluginInstallRecord>,
+): ProfilePluginInstallsPayload {
+  return {
+    schemaVersion: PROFILE_PLUGIN_INSTALLS_SCHEMA_VERSION,
+    archiveKind: PROFILE_ARCHIVE_KIND,
+    records,
+  };
 }
 
 function stripTrailingSlashes(value: string): string {
@@ -605,7 +786,9 @@ export async function createProfileArchive(
     stateDir: resolveStateDir(process.env),
   });
   const pluginInstallsRaw = await readOptionalFile(pluginInstallsPath);
-  const hasPluginInstalls = pluginInstallsRaw !== null;
+  const pluginInstallRecords =
+    pluginInstallsRaw === null ? {} : sanitizePluginInstallRecordsPayload(pluginInstallsRaw);
+  const hasPluginInstalls = Object.keys(pluginInstallRecords).length > 0;
   const createdAt = new Date(nowMs).toISOString();
   const result: ProfileExportResult = {
     createdAt,
@@ -642,8 +825,12 @@ export async function createProfileArchive(
     });
     await fs.writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
     await fs.writeFile(configPath, `${JSON.stringify(safeConfig, null, 2)}\n`, "utf8");
-    if (pluginInstallsRaw !== null) {
-      await fs.writeFile(pluginPayloadPath, pluginInstallsRaw, "utf8");
+    if (hasPluginInstalls) {
+      await fs.writeFile(
+        pluginPayloadPath,
+        `${JSON.stringify(buildProfilePluginInstallsPayload(pluginInstallRecords), null, 2)}\n`,
+        "utf8",
+      );
     }
 
     const pathMap = new Map<string, string>([
@@ -661,7 +848,7 @@ export async function createProfileArchive(
     const entries = [
       manifestPath,
       configPath,
-      ...(pluginInstallsRaw !== null ? [pluginPayloadPath] : []),
+      ...(hasPluginInstalls ? [pluginPayloadPath] : []),
       ...workspaceFiles.map((file) => file.sourcePath),
     ];
     await tar.c(
@@ -934,6 +1121,15 @@ function parseProfileConfig(raw: Buffer | undefined): OpenClawConfig {
   return buildSafeProfileConfig(parsed as OpenClawConfig);
 }
 
+function parseProfilePluginInstallRecords(
+  raw: Buffer | undefined,
+): Record<string, PluginInstallRecord> {
+  if (!raw) {
+    throw new Error("Profile archive is missing plugin install records payload.");
+  }
+  return sanitizePluginInstallRecordsPayload(raw.toString("utf8"));
+}
+
 function resolveSafeWorkspaceTarget(params: {
   workspaceDir: string;
   relativePath: string;
@@ -981,15 +1177,21 @@ export async function importProfileArchive(
       continue;
     }
     if (asset.kind === "plugin-installs") {
+      const installRecords = parseProfilePluginInstallRecords(contents.get(asset.archivePath));
       const targetPath = resolveInstalledPluginIndexStorePath({ stateDir: resolveStateDir() });
       if (await pathExists(targetPath)) {
         filesSkipped.push({ kind: asset.kind, targetPath, reason: "exists" });
         continue;
       }
+      if (Object.keys(installRecords).length === 0) {
+        filesSkipped.push({ kind: asset.kind, targetPath, reason: "empty" });
+        continue;
+      }
       if (!opts.dryRun) {
-        await fs.mkdir(path.dirname(targetPath), { recursive: true, mode: 0o700 });
-        await fs.writeFile(targetPath, contents.get(asset.archivePath) ?? Buffer.alloc(0), {
-          mode: 0o600,
+        await refreshPersistedInstalledPluginIndex({
+          stateDir: resolveStateDir(),
+          reason: "source-changed",
+          installRecords,
         });
         filesWritten.push({ kind: asset.kind, targetPath });
       } else {
