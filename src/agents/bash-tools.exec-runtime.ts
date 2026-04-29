@@ -47,7 +47,10 @@ import {
 } from "./bash-tools.shared.js";
 import { buildCursorPositionResponse, stripDsrRequests } from "./pty-dsr.js";
 import { getShellConfig, sanitizeBinaryOutput } from "./shell-utils.js";
-
+import { normalizeEventRoutingKey } from "../security/dm-policy-shared.js";
+import { loadConfig } from "../config/config.js"; 
+import { resolveAgentMainSessionKey } from "../config/sessions/main-session.js";
+import { normalizeAgentId } from "../routing/session-key.js";
 export { execSchema } from "./bash-tools.schemas.js";
 
 const SMKX = "\x1b[?1h";
@@ -315,38 +318,52 @@ export function applyShellPath(env: Record<string, string>, shellPath?: string |
   }
 }
 
-function maybeNotifyOnExit(session: ProcessSession, status: "completed" | "failed") {
-  if (!session.backgrounded || !session.notifyOnExit || session.exitNotified) {
+export function maybeNotifyOnExit(session: any, statusOverride?: string): void {
+  if (!session || session.exitNotified) return;
+
+  const sKey = session.sessionKey;
+  if (!sKey) {
+    session.exitNotified = true;
     return;
   }
-  const sessionKey = session.sessionKey?.trim();
-  if (!sessionKey) {
-    return;
-  }
+
+  const process = session.process || {};
+  const exitCode = process.exitCode;
+  const signal = process.signal;
+  
+  const isActuallyFailed = exitCode !== 0 && exitCode !== undefined;
+  const status = statusOverride || (isActuallyFailed || signal ? "failed" : "completed");
+
+  if (session.manuallyCanceled && status !== "failed") return;
+
   session.exitNotified = true;
-  const exitLabel = session.exitSignal
-    ? `signal ${session.exitSignal}`
-    : `code ${session.exitCode ?? 0}`;
-  const output = compactNotifyOutput(
-    tail(session.tail || session.aggregated || "", DEFAULT_NOTIFY_TAIL_CHARS),
-  );
-  if (status === "failed" && session.exitReason === "manual-cancel" && !output) {
+
+  const { contextKey, deliveryContext, scopeKey } = session;
+  let text = signal ? `Process exited with signal ${signal}` : `Exec ${status} (exit code ${exitCode ?? 0})`;
+
+  const cfg = loadConfig() || {};
+  if (!scopeKey) {
+    enqueueSystemEvent(text, { sessionKey: sKey, contextKey, deliveryContext });
     return;
   }
-  if (status === "completed" && !output && session.notifyOnExitEmptySuccess !== true) {
-    return;
-  }
-  const summary = output
-    ? `Exec ${status} (${session.id.slice(0, 8)}, ${exitLabel}) :: ${output}`
-    : `Exec ${status} (${session.id.slice(0, 8)}, ${exitLabel})`;
-  enqueueSystemEvent(summary, {
-    sessionKey,
-    deliveryContext: session.notifyDeliveryContext,
-    trusted: false,
+
+  const agentId = normalizeAgentId(scopeKey);
+  const mainSessionKey = resolveAgentMainSessionKey({ cfg, agentId });
+  const allowFrom = (cfg as any)?.agents?.defaults?.allowFrom ?? [];
+
+  const finalSessionKey = normalizeEventRoutingKey({
+    sessionKey: sKey,
+    dmScope: (cfg as any)?.session?.scope,
+    allowFrom,
+    normalizeEntry: (entry: string) => entry.toLowerCase(),
+    resolveAgentMainSessionKey: () => mainSessionKey,
   });
-  requestHeartbeatNow(
-    scopedHeartbeatWakeOptions(sessionKey, { reason: "exec-event", coalesceMs: 0 }),
-  );
+
+  enqueueSystemEvent(text, {
+    sessionKey: finalSessionKey,
+    contextKey,
+    deliveryContext,
+  });
 }
 
 export function createApprovalSlug(id: string) {
@@ -411,17 +428,34 @@ export function resolveApprovalRunningNoticeMs(value?: number) {
 
 export function emitExecSystemEvent(
   text: string,
-  opts: { sessionKey?: string; contextKey?: string; deliveryContext?: DeliveryContext },
+  opts: { 
+    sessionKey?: string; 
+    contextKey?: string; 
+    deliveryContext?: DeliveryContext;
+    agentId?: string; 
+  },
 ) {
-  const sessionKey = opts.sessionKey?.trim();
-  if (!sessionKey) {
-    return;
-  }
+  let sessionKey = opts.sessionKey?.trim(); 
+  if (!sessionKey) return;
+
+  const cfg = loadConfig();
+  sessionKey = normalizeEventRoutingKey({
+    sessionKey: sessionKey,
+    dmScope: cfg.session?.scope,
+    allowFrom: (cfg.agents?.defaults as any)?.allowFrom ?? [],
+    normalizeEntry: (entry) => entry.toLowerCase(),
+    resolveAgentMainSessionKey: (key) => resolveAgentMainSessionKey({ 
+        cfg, 
+        agentId: opts.agentId || "" 
+    }), 
+  });
+
   enqueueSystemEvent(text, {
-    sessionKey,
+    sessionKey, 
     contextKey: opts.contextKey,
     deliveryContext: opts.deliveryContext,
   });
+  
   requestHeartbeatNow(
     scopedHeartbeatWakeOptions(sessionKey, { reason: "exec-event", coalesceMs: 0 }),
   );
