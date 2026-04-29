@@ -106,13 +106,26 @@ function resolveChannelPluginModuleEntry(
   if (record.kind !== "bundled-channel-entry") {
     return null;
   }
-  if (
-    typeof record.id !== "string" ||
-    typeof record.name !== "string" ||
-    typeof record.description !== "string" ||
-    typeof record.register !== "function" ||
-    typeof record.loadChannelPlugin !== "function"
-  ) {
+  const missingFields: string[] = [];
+  if (typeof record.id !== "string") {
+    missingFields.push("id");
+  }
+  if (typeof record.name !== "string") {
+    missingFields.push("name");
+  }
+  if (typeof record.description !== "string") {
+    missingFields.push("description");
+  }
+  if (typeof record.register !== "function") {
+    missingFields.push("register");
+  }
+  if (typeof record.loadChannelPlugin !== "function") {
+    missingFields.push("loadChannelPlugin");
+  }
+  if (missingFields.length > 0) {
+    log.warn(
+      `[channels] bundled channel entry missing required fields: ${missingFields.join(", ")}; skipping`,
+    );
     return null;
   }
   return record as BundledChannelEntryRuntimeContract;
