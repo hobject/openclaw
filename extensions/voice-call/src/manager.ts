@@ -350,7 +350,9 @@ export class CallManager {
       return;
     }
 
-    void this.speakInitialMessage(call.providerCallId);
+    this.speakInitialMessage(call.providerCallId).catch((err) => {
+      console.warn(`[voice-call] Failed to speak initial message:`, err);
+    });
   }
 
   /**
