@@ -17,7 +17,10 @@ import {
 import { resolveSessionTranscriptsDirForAgent } from "../../config/sessions/paths.js";
 import { isExecCompletionEvent } from "../../infra/heartbeat-events-filter.js";
 import { redactSensitiveText } from "../../logging/redact.js";
-import { hasInterSessionUserProvenance } from "../../sessions/input-provenance.js";
+import {
+  hasInternalSystemUserProvenance,
+  hasInterSessionUserProvenance,
+} from "../../sessions/input-provenance.js";
 import { isCronRunSessionKey } from "../../sessions/session-key-utils.js";
 import { hashText } from "./hash.js";
 
@@ -673,6 +676,10 @@ export async function buildSessionEntry(
       false;
     const generatedByCronRun =
       opts.generatedByCronRun ?? sessionStoreClassification?.generatedByCronRun ?? false;
+    // Pair-drop state for cron/heartbeat-style internal-system user injections
+    // inside a normal main transcript. A single internal run can emit multiple
+    // assistant turns, so keep dropping until the next non-internal user record.
+    let dropAssistantsForInternalSystemRun = false;
     for (let jsonlIdx = 0; jsonlIdx < lines.length; jsonlIdx++) {
       const line = lines[jsonlIdx];
       if (!line.trim()) {
@@ -703,7 +710,16 @@ export async function buildSessionEntry(
       if (message.role !== "user" && message.role !== "assistant") {
         continue;
       }
-      if (message.role === "user" && hasInterSessionUserProvenance(message)) {
+      if (message.role === "user") {
+        if (hasInternalSystemUserProvenance(message)) {
+          dropAssistantsForInternalSystemRun = true;
+          continue;
+        }
+        dropAssistantsForInternalSystemRun = false;
+        if (hasInterSessionUserProvenance(message)) {
+          continue;
+        }
+      } else if (message.role === "assistant" && dropAssistantsForInternalSystemRun) {
         continue;
       }
       const rawText = collectRawSessionText(message.content);

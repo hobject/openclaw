@@ -72,3 +72,20 @@ export function hasInterSessionUserProvenance(
   }
   return isInterSessionInputProvenance(message.provenance);
 }
+
+export function isInternalSystemInputProvenance(value: unknown): boolean {
+  return normalizeInputProvenance(value)?.kind === "internal_system";
+}
+
+// Cron / heartbeat-style internal system injections. The user record carries
+// `provenance.kind === "internal_system"` set at write time by the runner.
+// Dreaming corpus ingestion uses this record-level metadata to drop the user
+// record and every assistant turn that follows in the same internal-system run.
+export function hasInternalSystemUserProvenance(
+  message: { role?: unknown; provenance?: unknown } | undefined,
+): boolean {
+  if (!message || message.role !== "user") {
+    return false;
+  }
+  return isInternalSystemInputProvenance(message.provenance);
+}

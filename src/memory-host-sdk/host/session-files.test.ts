@@ -624,6 +624,84 @@ describe("buildSessionEntry", () => {
         content: "Assistant: User-facing summary.\nUser: Actual user follow-up.",
         lineMap: [2, 3],
       },
+      {
+        name: "internal-system user provenance drops assistants until next real user",
+        fileName: "internal-system-multi-turn.jsonl",
+        records: [
+          {
+            type: "message",
+            message: {
+              role: "user",
+              content: "Read HEARTBEAT.md. Reply HEARTBEAT_OK if nothing to do.",
+              provenance: { kind: "internal_system", sourceTool: "heartbeat" },
+            },
+          },
+          {
+            type: "message",
+            message: {
+              role: "assistant",
+              content: "I'll read the HEARTBEAT.md file from the workspace.",
+            },
+          },
+          { type: "message", message: { role: "toolResult", content: "# HEARTBEAT.md ..." } },
+          { type: "message", message: { role: "assistant", content: "Querying MoviePilot:" } },
+          { type: "message", message: { role: "toolResult", content: "(api response)" } },
+          {
+            type: "message",
+            message: { role: "assistant", content: "No TV series meet the completion criteria." },
+          },
+          { type: "message", message: { role: "user", content: "Real user follow-up question." } },
+          { type: "message", message: { role: "assistant", content: "Real reply." } },
+        ],
+        content: "User: Real user follow-up question.\nAssistant: Real reply.",
+        lineMap: [7, 8],
+      },
+      {
+        name: "consecutive internal-system injections drop independently",
+        fileName: "internal-system-consecutive.jsonl",
+        records: [
+          {
+            type: "message",
+            message: {
+              role: "user",
+              content: "Cron event 1",
+              provenance: { kind: "internal_system", sourceTool: "cron-event" },
+            },
+          },
+          { type: "message", message: { role: "assistant", content: "HEARTBEAT_OK" } },
+          {
+            type: "message",
+            message: {
+              role: "user",
+              content: "Cron event 2",
+              provenance: { kind: "internal_system", sourceTool: "cron-event" },
+            },
+          },
+          { type: "message", message: { role: "assistant", content: "Querying MoviePilot:" } },
+          { type: "message", message: { role: "user", content: "Real user check-in." } },
+          { type: "message", message: { role: "assistant", content: "Real reply." } },
+        ],
+        content: "User: Real user check-in.\nAssistant: Real reply.",
+        lineMap: [5, 6],
+      },
+      {
+        name: "orphaned internal-system user clears when real user arrives",
+        fileName: "internal-system-orphan.jsonl",
+        records: [
+          {
+            type: "message",
+            message: {
+              role: "user",
+              content: "Heartbeat poll",
+              provenance: { kind: "internal_system", sourceTool: "heartbeat" },
+            },
+          },
+          { type: "message", message: { role: "user", content: "Real user typed first." } },
+          { type: "message", message: { role: "assistant", content: "Reply to the real user." } },
+        ],
+        content: "User: Real user typed first.\nAssistant: Reply to the real user.",
+        lineMap: [2, 3],
+      },
     ] as const;
 
     for (const testCase of cases) {
