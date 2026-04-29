@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import { setupCronServiceSuite, writeCronStoreSnapshot } from "../service.test-harness.js";
 import type { CronJob } from "../types.js";
+import { loadCronStore } from "../store.js";
 import { createCronServiceState } from "./state.js";
 import { onTimer, runMissedJobs } from "./timer.js";
 
@@ -115,7 +116,7 @@ describe("cron maintenance window scheduler", () => {
     await onTimer(state);
 
     expect(runIsolatedAgentJob).not.toHaveBeenCalled();
-    const persisted = JSON.parse(await fs.readFile(storePath, "utf8")) as {
+    const persisted = await loadCronStore(storePath) as {
       jobs: CronJob[];
     };
     const job = persisted.jobs.find((entry) => entry.id === "blocked-due");
@@ -182,7 +183,7 @@ describe("cron maintenance window scheduler", () => {
     await onTimer(state);
 
     expect(runOrder).toEqual(["job-a", "job-b"]);
-    const persisted = JSON.parse(await fs.readFile(storePath, "utf8")) as {
+    const persisted = await loadCronStore(storePath) as {
       jobs: CronJob[];
     };
     const jobA = persisted.jobs.find((entry) => entry.id === "job-a");
@@ -236,7 +237,7 @@ describe("cron maintenance window scheduler", () => {
     await onTimer(state);
 
     expect(runIsolatedAgentJob).toHaveBeenCalledTimes(1);
-    const persisted = JSON.parse(await fs.readFile(storePath, "utf8")) as {
+    const persisted = await loadCronStore(storePath) as {
       jobs: CronJob[];
     };
     const job = persisted.jobs.find((entry) => entry.id === "one-shot-deferred");
@@ -288,7 +289,7 @@ describe("cron maintenance window scheduler", () => {
     await runMissedJobs(state);
 
     expect(runIsolatedAgentJob).not.toHaveBeenCalled();
-    const persisted = JSON.parse(await fs.readFile(storePath, "utf8")) as {
+    const persisted = await loadCronStore(storePath) as {
       jobs: CronJob[];
     };
     const job = persisted.jobs.find((entry) => entry.id === "startup-blocked");
