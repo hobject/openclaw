@@ -63,6 +63,7 @@ export function makeRegistry(
     cliBackends?: string[];
     configSchema?: Record<string, unknown>;
     channelConfigs?: Record<string, { schema: Record<string, unknown>; preferOver?: string[] }>;
+    origin?: "config" | "global" | "workspace" | "bundled";
   }>,
 ): PluginManifestRegistry {
   return {
@@ -79,7 +80,7 @@ export function makeRegistry(
       cliBackends: plugin.cliBackends ?? [],
       skills: [],
       hooks: [],
-      origin: "config" as const,
+      origin: plugin.origin ?? ("config" as const),
       rootDir: `/fake/${plugin.id}`,
       source: `/fake/${plugin.id}/index.js`,
       manifestPath: `/fake/${plugin.id}/openclaw.plugin.json`,
