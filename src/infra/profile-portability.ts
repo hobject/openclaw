@@ -202,11 +202,18 @@ function sanitizePortableConfigValue(
   insideDictionaryValue = false,
 ): unknown {
   if (Array.isArray(value)) {
-    return value
-      .map((entry) =>
-        sanitizePortableConfigValue(entry, [...pathSegments, "[]"], insideDictionaryValue),
-      )
-      .filter((entry) => entry !== undefined);
+    const sanitizedEntries: unknown[] = [];
+    for (const entry of value) {
+      const sanitized = sanitizePortableConfigValue(
+        entry,
+        [...pathSegments, "[]"],
+        insideDictionaryValue,
+      );
+      if (sanitized !== undefined) {
+        sanitizedEntries.push(sanitized);
+      }
+    }
+    return sanitizedEntries;
   }
   if (!isRecord(value)) {
     return cloneConfig(value);
@@ -339,15 +346,17 @@ function sanitizeAgentsConfig(agents: OpenClawConfig["agents"]): OpenClawConfig[
     delete next.defaults.repoRoot;
   }
   if (Array.isArray(next.list)) {
-    next.list = next.list.map((entry) => {
+    const sanitizedList: NonNullable<OpenClawConfig["agents"]>["list"] = [];
+    for (const entry of next.list) {
       const agent = cloneConfig(entry);
       delete agent.workspace;
       delete agent.agentDir;
       if (agent.runtime?.type === "acp" && agent.runtime.acp) {
         delete agent.runtime.acp.cwd;
       }
-      return agent;
-    });
+      sanitizedList.push(agent);
+    }
+    next.list = sanitizedList;
   }
   return sanitizePortableConfigValue(next, ["agents"]) as OpenClawConfig["agents"];
 }
