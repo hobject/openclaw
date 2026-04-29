@@ -85,7 +85,6 @@ function trustedBundledPluginRootsForPackageRoot(packageRoot: string): string[] 
   }
   return roots;
 }
-
 function resolveTrustedExistingOverride(resolvedOverride: string): string | null {
   const realOverride = safeRealpathSync(resolvedOverride);
   if (!realOverride) {
@@ -193,10 +192,16 @@ export function resolveBundledPluginsDir(env: NodeJS.ProcessEnv = process.env): 
     return bundledPluginsDirOverrideForTest;
   }
 
+  let rejectedExistingOverride: string | undefined;
   const override = env.OPENCLAW_BUNDLED_PLUGINS_DIR?.trim();
-  let rejectedExistingOverride: string | null = null;
   if (override) {
     const resolvedOverride = resolveUserPath(override, env);
+    const trustedOverride = fs.existsSync(resolvedOverride)
+      ? resolveTrustedExistingOverride(resolvedOverride)
+      : null;
+    if (trustedOverride) {
+      return trustedOverride;
+    }
     if (fs.existsSync(resolvedOverride)) {
       if (shouldTrustTestBundledPluginsDirOverride(env)) {
         return path.resolve(resolvedOverride);
@@ -213,20 +218,20 @@ export function resolveBundledPluginsDir(env: NodeJS.ProcessEnv = process.env): 
 
   try {
     const argvRoot = resolveOpenClawPackageRootSync({ argv1: process.argv[1] });
-    const rejectedOverrideUsesArgvRoot = Boolean(
-      argvRoot &&
-      rejectedExistingOverride &&
-      overrideResolvesUnderPackageBundledRoot({
-        resolvedOverride: rejectedExistingOverride,
-        packageRoot: argvRoot,
-      }),
-    );
-    const safeArgvRoot = rejectedOverrideUsesArgvRoot ? null : argvRoot;
     const moduleRoot = resolveOpenClawPackageRootSync({ moduleUrl: import.meta.url });
-    const packageRoots = [safeArgvRoot, moduleRoot].filter(
+    const packageRoots = [argvRoot, moduleRoot].filter(
       (entry, index, all): entry is string => Boolean(entry) && all.indexOf(entry) === index,
     );
     for (const packageRoot of packageRoots) {
+      if (
+        rejectedExistingOverride &&
+        overrideResolvesUnderPackageBundledRoot({
+          resolvedOverride: rejectedExistingOverride,
+          packageRoot,
+        })
+      ) {
+        continue;
+      }
       const bundledDir = resolveBundledDirFromPackageRoot(packageRoot, preferSourceCheckout);
       if (bundledDir) {
         return bundledDir;
