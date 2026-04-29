@@ -249,6 +249,31 @@ describe("modelsAuthCleanCommand", () => {
     expect(plan.toRemove).toEqual(["anthropic:stale"]);
   });
 
+  it("runtime-only external profiles do not trip the empty-config guard when disk store is empty (P2 fix)", async () => {
+    // Regression: before the fix, the probe path used ensureAuthProfileStore which
+    // overlays runtime external profiles onto the store. When the disk-persisted store
+    // is empty but runtime-only external profiles exist, storeProfileIds would be
+    // non-empty and configDerivedProfileIds.size === 0, causing the empty-config guard
+    // to throw (false blocking). The probe must use only the disk-persisted store so
+    // runtime-only externals are invisible to storeProfileIds and toRemove alike.
+    const emptyDiskStore = makeStore([]); // nothing persisted on disk
+    const mergedRuntimeStore = makeStore(["anthropic:runtime-ext-only"]); // only a runtime external
+
+    // No auth config in openclaw.json — configDerivedProfileIds.size === 0
+    mocks.loadModelsConfig.mockResolvedValue({ auth: {} } as import("../../config/config.js").OpenClawConfig);
+    mocks.ensureAuthProfileStore.mockReturnValue(mergedRuntimeStore);
+    // Disk-only probe returns the empty persisted store
+    mocks.loadAuthProfileStoreWithoutExternalProfiles.mockReturnValue(emptyDiskStore);
+
+    const runtime = makeRuntime();
+    // Must not throw: storeProfileIds is empty (disk has none), so guard condition
+    // (configDerivedProfileIds.size === 0 && storeProfileIds.length > 0) is false.
+    await modelsAuthCleanCommand({}, runtime);
+
+    expect(mocks.updateAuthProfileStoreWithLock).not.toHaveBeenCalled();
+    expect(runtime.logs.join("\n")).toContain("Nothing to clean");
+  });
+
   it("default-agent probe uses persisted store; migration trigger uses readOnly:false after guards pass", async () => {
     // The planning probe must inspect only the persisted main-agent store so
     // runtime-only external profiles do not affect toRemove. After guards pass,

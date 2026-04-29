@@ -382,8 +382,7 @@ export function registerModelsCli(program: Command) {
     .description("Login to GitHub Copilot via GitHub device flow (TTY required)")
     .option("--profile-id <id>", "Auth profile id (default: github-copilot:github)")
     .option("--yes", "Overwrite existing profile without prompting", false)
-    .action(async (opts, command) => {
-      const agent = resolveOptionFromCommand<string>(command, "agent");
+    .action(async (opts) => {
       await runModelsCommand(async () => {
         const profileId = opts.profileId as string | undefined;
         if (profileId) {
@@ -397,7 +396,6 @@ export function registerModelsCli(program: Command) {
           {
             profileId,
             yes: Boolean(opts.yes),
-            agent,
           },
           defaultRuntime,
         );

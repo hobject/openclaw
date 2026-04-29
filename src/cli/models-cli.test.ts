@@ -138,7 +138,7 @@ describe("models cli", () => {
 
     expect(githubCopilotLoginCommand).toHaveBeenCalledTimes(1);
     expect(githubCopilotLoginCommand).toHaveBeenCalledWith(
-      expect.objectContaining({ yes: true, agent: "poe" }),
+      expect.objectContaining({ yes: true }),
       expect.any(Object),
     );
     expect(modelsAuthLoginCommand).not.toHaveBeenCalled();
@@ -184,7 +184,9 @@ describe("models cli", () => {
       label: "login-github-copilot",
       args: ["models", "auth", "--agent", "poe", "login-github-copilot", "--yes"],
       command: githubCopilotLoginCommand,
-      expected: { agent: "poe", yes: true },
+      // githubCopilotLoginCommand is a global device-flow login; agent is not forwarded
+      // because the extension's type does not accept agent scope.
+      expected: { yes: true },
     },
   ])("passes parent --agent to models auth $label", async ({ args, command, expected }) => {
     await runModelsCommand(args);
