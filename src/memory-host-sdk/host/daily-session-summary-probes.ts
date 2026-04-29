@@ -501,6 +501,8 @@ export async function isSessionSummaryDailyMemoryPath(params: {
         params.cache.set(normalizedPath, true);
         return true;
       }
+      sawExistingCandidate = true;
+      params.cache.set(normalizedPath, false);
       continue;
     }
     const relativeToWorkspace = path.relative(params.workspaceDir, candidate.absolutePath);
