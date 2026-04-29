@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,9 +38,77 @@ describe("stageBundledPluginRuntimeDeps", () => {
     return { pluginDir, repoRoot };
   }
 
-  function writeRuntimeDepsStamp(stampPath: string, fingerprint: string) {
+  function writeRuntimeDepsStamp(
+    stampPath: string,
+    fingerprint: string,
+    params: { nodeModulesDir?: string; stagedNodeModules?: boolean } = {},
+  ) {
+    const createTreeFingerprint = (nodeModulesDir: string) => {
+      const hash = createHash("sha256");
+      const visit = (currentPath: string, relativePath = "") => {
+        const dirEntries = fs
+          .readdirSync(currentPath, { withFileTypes: true })
+          .toSorted((left, right) => left.name.localeCompare(right.name));
+        for (const entry of dirEntries) {
+          const entryPath = path.join(currentPath, entry.name);
+          const entryRelativePath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            hash.update(`d:${entryRelativePath}\n`);
+            visit(entryPath, entryRelativePath);
+            continue;
+          }
+          if (entry.isFile()) {
+            hash.update(`f:${entryRelativePath}\n`);
+            hash.update(fs.readFileSync(entryPath));
+            hash.update("\n");
+          }
+        }
+      };
+      visit(nodeModulesDir);
+      return hash.digest("hex");
+    };
+    const createTreeState = (nodeModulesDir: string) => {
+      let entryCount = 0;
+      let latestMtimeMs = fs.lstatSync(nodeModulesDir).mtimeMs;
+      const visit = (currentPath: string) => {
+        const dirEntries = fs.readdirSync(currentPath, { withFileTypes: true });
+        for (const entry of dirEntries) {
+          const entryPath = path.join(currentPath, entry.name);
+          entryCount += 1;
+          latestMtimeMs = Math.max(latestMtimeMs, fs.lstatSync(entryPath).mtimeMs);
+          if (entry.isDirectory()) {
+            visit(entryPath);
+          }
+        }
+      };
+      visit(nodeModulesDir);
+      return { entryCount, latestMtimeMs };
+    };
     fs.mkdirSync(path.dirname(stampPath), { recursive: true });
-    fs.writeFileSync(stampPath, `${JSON.stringify({ fingerprint }, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      stampPath,
+      `${JSON.stringify(
+        {
+          fingerprint,
+          ...(params.stagedNodeModules !== undefined
+            ? { stagedNodeModules: params.stagedNodeModules }
+            : {}),
+          ...(params.stagedNodeModules !== false && params.nodeModulesDir
+            ? (() => {
+                const treeState = createTreeState(params.nodeModulesDir);
+                return {
+                  nodeModulesTreeFingerprint: createTreeFingerprint(params.nodeModulesDir),
+                  nodeModulesTreeEntryCount: treeState.entryCount,
+                  nodeModulesTreeLatestMtimeMs: treeState.latestMtimeMs,
+                };
+              })()
+            : {}),
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
   }
 
   function runtimeDepsStampPath(repoRoot: string, pluginId = "fixture-plugin") {
@@ -213,7 +282,7 @@ describe("stageBundledPluginRuntimeDeps", () => {
       cwd: repoRoot,
       installPluginRuntimeDepsImpl: ({ fingerprint, stampPath }: RuntimeDepsStampParams) => {
         installCount += 1;
-        writeRuntimeDepsStamp(stampPath, fingerprint);
+        writeRuntimeDepsStamp(stampPath, fingerprint, { nodeModulesDir });
       },
     });
     stageBundledPluginRuntimeDeps({
@@ -252,7 +321,7 @@ describe("stageBundledPluginRuntimeDeps", () => {
           const nodeModulesDir = path.join(pluginDir, "node_modules");
           fs.mkdirSync(nodeModulesDir, { recursive: true });
           fs.writeFileSync(path.join(nodeModulesDir, "marker.txt"), `${installCount}\n`, "utf8");
-          writeRuntimeDepsStamp(stampPath, fingerprint);
+          writeRuntimeDepsStamp(stampPath, fingerprint, { nodeModulesDir });
         },
       });
 
@@ -270,6 +339,39 @@ describe("stageBundledPluginRuntimeDeps", () => {
 
     expect(installCount).toBe(2);
     expect(fs.readFileSync(path.join(pluginDir, "node_modules", "marker.txt"), "utf8")).toBe("2\n");
+  });
+
+  it("treats an empty optional-only stage stamp as current when no node_modules tree was materialized", () => {
+    const { pluginDir, repoRoot } = createBundledPluginFixture({
+      packageJson: {
+        name: "@openclaw/fixture-plugin",
+        version: "1.0.0",
+        optionalDependencies: { optional: "1.0.0" },
+        openclaw: { bundle: { stageRuntimeDependencies: true } },
+      },
+    });
+
+    let installCount = 0;
+    stageBundledPluginRuntimeDeps({
+      cwd: repoRoot,
+      installPluginRuntimeDepsImpl: ({ fingerprint, stampPath }: RuntimeDepsStampParams) => {
+        installCount += 1;
+        fs.rmSync(path.join(pluginDir, "node_modules"), { recursive: true, force: true });
+        writeRuntimeDepsStamp(stampPath, fingerprint, { stagedNodeModules: false });
+      },
+    });
+    stageBundledPluginRuntimeDeps({
+      cwd: repoRoot,
+      installPluginRuntimeDepsImpl: () => {
+        installCount += 1;
+      },
+    });
+
+    expect(installCount).toBe(1);
+    expect(fs.existsSync(path.join(pluginDir, "node_modules"))).toBe(false);
+    expect(JSON.parse(fs.readFileSync(runtimeDepsStampPath(repoRoot), "utf8"))).toMatchObject({
+      stagedNodeModules: false,
+    });
   });
 
   it("restages when the root pnpm lockfile changes", () => {

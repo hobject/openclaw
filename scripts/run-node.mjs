@@ -4,6 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { listBundledPluginSkillOutputPaths } from "./copy-bundled-plugin-metadata.mjs";
+import {
+  collectBundledPluginBuildEntries,
+  NON_PACKAGED_BUNDLED_PLUGIN_DIRS,
+} from "./lib/bundled-plugin-build-entries.mjs";
 import {
   BUNDLED_PLUGIN_PATH_PREFIX,
   BUNDLED_PLUGIN_ROOT_DIR,
@@ -15,7 +20,16 @@ import {
   writeBuildStamp as writeDistBuildStamp,
   writeRuntimePostBuildStamp as writeDistRuntimePostBuildStamp,
 } from "./lib/local-build-metadata.mjs";
-import { runRuntimePostBuild } from "./runtime-postbuild.mjs";
+import {
+  runRuntimePostBuild,
+  STATIC_EXTENSION_ASSETS,
+  listStableRootRuntimeAliasOutputs,
+} from "./runtime-postbuild.mjs";
+import {
+  hasBundledPluginRuntimeDependencyTreeMismatch,
+  listBundledPluginRuntimeDependencyOutputs,
+} from "./stage-bundled-plugin-runtime-deps.mjs";
+import { OFFICIAL_CHANNEL_CATALOG_RELATIVE_PATH } from "./write-official-channel-catalog.mjs";
 
 const buildScript = "scripts/tsdown-build.mjs";
 const compilerArgs = [buildScript, "--no-clean"];
@@ -113,6 +127,22 @@ const resolvePrivateQaRequiredDistEntries = (distRoot) => [
   path.join(distRoot, "plugin-sdk", "qa-lab.js"),
   path.join(distRoot, "plugin-sdk", "qa-runtime.js"),
 ];
+const privateQaPluginSdkRuntimeModuleNames = new Set(["qa-lab.js", "qa-runtime.js"]);
+const shouldIncludePrivateQaBundledOutputs = (env = process.env) =>
+  env.OPENCLAW_BUILD_PRIVATE_QA === "1";
+
+const shouldRequireBundledPluginRuntimeOutput = (pluginId, env = process.env) =>
+  shouldIncludePrivateQaBundledOutputs(env) || !NON_PACKAGED_BUNDLED_PLUGIN_DIRS.has(pluginId);
+
+const shouldRequirePluginSdkRuntimeModule = (moduleName, env = process.env) =>
+  shouldIncludePrivateQaBundledOutputs(env) ||
+  !privateQaPluginSdkRuntimeModuleNames.has(moduleName);
+
+const runtimePostBuildSkipPackageRewriteEnvVar =
+  "OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS";
+
+const shouldSkipWatchModeRuntimePostBuildSync = (deps, shouldSkip) =>
+  deps.env.OPENCLAW_WATCH_MODE === "1" && shouldSkip;
 
 const isExcludedSource = (filePath, sourceRoot, sourceRootName) => {
   const relativePath = normalizePath(path.relative(sourceRoot, filePath));
@@ -187,12 +217,28 @@ const parseGitStatusPaths = (output) =>
     .map((entry) => normalizePath(entry.trim()))
     .filter(Boolean);
 
+const listDirtyRuntimePostBuildPaths = (deps) => {
+  const output = readGitStatus(deps, runtimePostBuildWatchedPaths);
+  if (output === null) {
+    return null;
+  }
+  return parseGitStatusPaths(output)
+    .map((repoPath) => normalizePath(repoPath).replace(/^\.\/+/u, ""))
+    .filter((repoPath) => isRuntimePostBuildRelevantPath(repoPath));
+};
+
 const hasDirtySourceTree = (deps) => {
   const output = readGitStatus(deps);
   if (output === null) {
     return null;
   }
-  return parseGitStatusPaths(output).some((repoPath) => isBuildRelevantRunNodePath(repoPath));
+  return parseGitStatusPaths(output).some((repoPath) => {
+    const normalizedPath = normalizePath(repoPath).replace(/^\.\/+/u, "");
+    return (
+      isBuildRelevantRunNodePath(normalizedPath) ||
+      isDirtyBundledPluginPackageEntryChangeWithoutBuiltOutputs(normalizedPath, deps)
+    );
+  });
 };
 
 const isRuntimePostBuildRelevantPath = (repoPath) => {
@@ -213,18 +259,19 @@ const isRuntimePostBuildRelevantPath = (repoPath) => {
     return false;
   }
   const pluginRelativePath = normalizedPath.slice(BUNDLED_PLUGIN_PATH_PREFIX.length);
-  if (pluginRelativePath.startsWith("skills/")) {
+  const pluginLocalPath = pluginRelativePath.split("/").slice(1).join("/");
+  if (pluginLocalPath === "skills" || pluginLocalPath.startsWith("skills/")) {
     return true;
   }
   return extensionRestartMetadataFiles.has(path.posix.basename(pluginRelativePath));
 };
 
 const hasDirtyRuntimePostBuildInputs = (deps) => {
-  const output = readGitStatus(deps, runtimePostBuildWatchedPaths);
-  if (output === null) {
+  const dirtyPaths = listDirtyRuntimePostBuildPaths(deps);
+  if (dirtyPaths === null) {
     return null;
   }
-  return parseGitStatusPaths(output).some((repoPath) => isRuntimePostBuildRelevantPath(repoPath));
+  return dirtyPaths.length > 0;
 };
 
 const readJsonStamp = (filePath, deps) => {
@@ -303,6 +350,247 @@ const hasRuntimePostBuildInputMtimeChanged = (stampMtime, deps) => {
   return latestInputMtime != null && latestInputMtime > stampMtime;
 };
 
+const isDirtyBundledPluginPackageEntryChangeWithoutBuiltOutputs = (normalizedPath, deps) => {
+  if (!normalizedPath.startsWith("extensions/") || !normalizedPath.endsWith("/package.json")) {
+    return false;
+  }
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  const [, pluginId] = normalizedPath.split("/");
+  if (!pluginId || !shouldRequireBundledPluginRuntimeOutput(pluginId, deps.env)) {
+    return false;
+  }
+  const pluginEntry = collectBundledPluginBuildEntries({ cwd: deps.cwd, env: deps.env }).find(
+    (entry) => entry.id === pluginId,
+  );
+  if (!pluginEntry) {
+    return false;
+  }
+  return pluginEntry.sourceEntries.some(
+    (sourceEntry) =>
+      !deps.fs.existsSync(
+        resolveBuiltBundledPluginRuntimeEntryPath(distRoot, pluginId, sourceEntry),
+      ),
+  );
+};
+
+const isDirtyBundledPluginMetadataPath = (normalizedPath) =>
+  normalizedPath.startsWith("extensions/") &&
+  extensionRestartMetadataFiles.has(path.posix.basename(normalizedPath));
+
+const hasOnlyDirtyBundledPluginMetadataChanges = (deps) => {
+  const dirtyPaths = listDirtyRuntimePostBuildPaths(deps);
+  if (dirtyPaths === null || dirtyPaths.length === 0) {
+    return false;
+  }
+  return dirtyPaths.every((repoPath) => isDirtyBundledPluginMetadataPath(repoPath));
+};
+
+const listBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs = (deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  return collectBundledPluginBuildEntries({ cwd: deps.cwd, env: deps.env })
+    .filter(
+      ({ hasPackageJson, id }) =>
+        hasPackageJson && shouldRequireBundledPluginRuntimeOutput(id, deps.env),
+    )
+    .filter(({ id, sourceEntries }) =>
+      sourceEntries.some(
+        (sourceEntry) =>
+          !deps.fs.existsSync(resolveBuiltBundledPluginRuntimeEntryPath(distRoot, id, sourceEntry)),
+      ),
+    )
+    .map(({ id }) => id)
+    .toSorted((left, right) => left.localeCompare(right));
+};
+
+const shouldSkipWatchModeRuntimePostBuild = (deps, requirement) =>
+  shouldSkipWatchModeRuntimePostBuildSync(
+    deps,
+    requirement?.reason === "dirty_runtime_postbuild_inputs" &&
+      hasOnlyDirtyBundledPluginMetadataChanges(deps),
+  );
+
+const createRuntimePostBuildEnv = (deps) => {
+  const blockedPluginIds =
+    deps.env.OPENCLAW_WATCH_MODE === "1"
+      ? listBundledPluginPackageEntryPluginIdsWithoutBuiltOutputs(deps)
+      : [];
+  return {
+    ...deps.env,
+    ...(blockedPluginIds.length > 0
+      ? { [runtimePostBuildSkipPackageRewriteEnvVar]: blockedPluginIds.join(",") }
+      : {}),
+  };
+};
+
+const resolveRuntimePostBuildDistRoot = (deps) => deps.distRoot ?? path.join(deps.cwd, "dist");
+const resolveRuntimePostBuildRuntimeRoot = (deps) => path.join(deps.cwd, "dist-runtime");
+
+const resolveBuiltBundledPluginRuntimeEntryPath = (distRoot, pluginId, sourceEntry) =>
+  path.join(
+    distRoot,
+    "extensions",
+    pluginId,
+    sourceEntry.replace(/^\.\//u, "").replace(/\.[^.]+$/u, ".js"),
+  );
+
+const listBuiltBundledPluginEntries = (deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  return collectBundledPluginBuildEntries({ cwd: deps.cwd, env: deps.env })
+    .filter(({ id }) => shouldRequireBundledPluginRuntimeOutput(id, deps.env))
+    .filter(({ id, sourceEntries }) =>
+      sourceEntries.some((sourceEntry) =>
+        deps.fs.existsSync(resolveBuiltBundledPluginRuntimeEntryPath(distRoot, id, sourceEntry)),
+      ),
+    )
+    .toSorted((left, right) => left.id.localeCompare(right.id));
+};
+
+const listExistingBuiltBundledPluginRuntimeEntryPaths = (pluginEntry, deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  return pluginEntry.sourceEntries
+    .map((sourceEntry) =>
+      resolveBuiltBundledPluginRuntimeEntryPath(distRoot, pluginEntry.id, sourceEntry),
+    )
+    .filter((filePath) => deps.fs.existsSync(filePath))
+    .toSorted((left, right) => left.localeCompare(right));
+};
+
+const listRequiredBundledPluginMetadataOutputs = (pluginEntries, deps) =>
+  pluginEntries.flatMap(({ id, hasManifest, hasPackageJson }) => {
+    const builtPluginDir = path.join(resolveRuntimePostBuildDistRoot(deps), "extensions", id);
+    const requiredPaths = [];
+    if (hasPackageJson) {
+      requiredPaths.push(path.join(builtPluginDir, "package.json"));
+    }
+    if (hasManifest) {
+      requiredPaths.push(path.join(builtPluginDir, "openclaw.plugin.json"));
+    }
+    return requiredPaths;
+  });
+
+const listBuiltPluginSdkRuntimeModuleNames = (deps) => {
+  const pluginSdkDir = path.join(resolveRuntimePostBuildDistRoot(deps), "plugin-sdk");
+  try {
+    return deps.fs
+      .readdirSync(pluginSdkDir, { withFileTypes: true })
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          path.extname(entry.name) === ".js" &&
+          shouldRequirePluginSdkRuntimeModule(entry.name, deps.env),
+      )
+      .map((entry) => entry.name)
+      .toSorted((left, right) => left.localeCompare(right));
+  } catch {
+    return [];
+  }
+};
+
+const listRequiredBundledPluginStaticAssetOutputs = (pluginEntries, deps) => {
+  const builtPluginIds = new Set(pluginEntries.map(({ id }) => id));
+  return STATIC_EXTENSION_ASSETS.flatMap(({ src, dest }) => {
+    if (!deps.fs.existsSync(path.join(deps.cwd, src))) {
+      return [];
+    }
+    const normalizedDest = normalizePath(dest).replace(/^\.\/+/u, "");
+    if (!normalizedDest.startsWith("dist/extensions/")) {
+      return [];
+    }
+    const pluginId = normalizedDest.slice("dist/extensions/".length).split("/")[0];
+    if (!pluginId || !builtPluginIds.has(pluginId)) {
+      return [];
+    }
+    return [path.join(deps.cwd, normalizedDest)];
+  }).toSorted((left, right) => left.localeCompare(right));
+};
+
+const listRequiredBundledPluginRuntimeOverlayOutputs = (pluginEntries, deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  const runtimeRoot = resolveRuntimePostBuildRuntimeRoot(deps);
+  const runtimePaths = [];
+  for (const pluginEntry of pluginEntries) {
+    const distPluginDir = path.join(distRoot, "extensions", pluginEntry.id);
+    const runtimePluginDir = path.join(runtimeRoot, "extensions", pluginEntry.id);
+    for (const builtEntryPath of listExistingBuiltBundledPluginRuntimeEntryPaths(
+      pluginEntry,
+      deps,
+    )) {
+      runtimePaths.push(path.join(runtimePluginDir, path.relative(distPluginDir, builtEntryPath)));
+    }
+    if (pluginEntry.hasPackageJson) {
+      runtimePaths.push(path.join(runtimePluginDir, "package.json"));
+    }
+    if (pluginEntry.hasManifest) {
+      runtimePaths.push(path.join(runtimePluginDir, "openclaw.plugin.json"));
+    }
+    if (deps.fs.existsSync(path.join(distPluginDir, "node_modules"))) {
+      runtimePaths.push(path.join(runtimePluginDir, "node_modules"));
+    }
+  }
+  return [...new Set(runtimePaths)].toSorted((left, right) => left.localeCompare(right));
+};
+
+const listRequiredBundledPluginRuntimeDependencyOutputs = (pluginEntries, deps) =>
+  listBundledPluginRuntimeDependencyOutputs({
+    cwd: deps.cwd,
+    pluginIds: pluginEntries.map(({ id }) => id),
+  })
+    .map((relativePath) => path.join(deps.cwd, relativePath))
+    .toSorted((left, right) => left.localeCompare(right));
+
+const listRequiredBundledPluginSkillOutputs = (pluginEntries, deps) => {
+  const distSkillPaths = listBundledPluginSkillOutputPaths({
+    cwd: deps.cwd,
+    env: deps.env,
+    pluginIds: pluginEntries.map(({ id }) => id),
+  })
+    .map((relativePath) => path.join(deps.cwd, relativePath))
+    .toSorted((left, right) => left.localeCompare(right));
+  const runtimeSkillPaths = distSkillPaths.map((skillPath) => {
+    const repoRelativePath = normalizePath(path.relative(deps.cwd, skillPath));
+    return path.join(deps.cwd, "dist-runtime", repoRelativePath.slice("dist/".length));
+  });
+  return [...new Set([...distSkillPaths, ...runtimeSkillPaths])].toSorted((left, right) =>
+    left.localeCompare(right),
+  );
+};
+
+const listRequiredStableRootRuntimeAliasOutputs = (deps) =>
+  listStableRootRuntimeAliasOutputs({ rootDir: deps.cwd, fs: deps.fs })
+    .map((relativePath) => path.join(deps.cwd, relativePath))
+    .toSorted((left, right) => left.localeCompare(right));
+
+const listRequiredRuntimePostBuildOutputs = (deps) => {
+  const distRoot = resolveRuntimePostBuildDistRoot(deps);
+  const builtPluginEntries = listBuiltBundledPluginEntries(deps);
+  const requiredPaths = [
+    path.join(distRoot, "plugin-sdk", "root-alias.cjs"),
+    path.join(deps.cwd, OFFICIAL_CHANNEL_CATALOG_RELATIVE_PATH),
+    ...listRequiredStableRootRuntimeAliasOutputs(deps),
+    ...listRequiredBundledPluginStaticAssetOutputs(builtPluginEntries, deps),
+  ];
+  if (builtPluginEntries.length > 0) {
+    const stagedAliasDir = path.join(distRoot, "extensions", "node_modules", "openclaw");
+    requiredPaths.push(path.join(stagedAliasDir, "package.json"));
+    for (const moduleName of listBuiltPluginSdkRuntimeModuleNames(deps)) {
+      requiredPaths.push(path.join(stagedAliasDir, "plugin-sdk", moduleName));
+    }
+    requiredPaths.push(...listRequiredBundledPluginMetadataOutputs(builtPluginEntries, deps));
+    requiredPaths.push(
+      ...listRequiredBundledPluginRuntimeDependencyOutputs(builtPluginEntries, deps),
+    );
+    requiredPaths.push(...listRequiredBundledPluginSkillOutputs(builtPluginEntries, deps));
+    requiredPaths.push(...listRequiredBundledPluginRuntimeOverlayOutputs(builtPluginEntries, deps));
+  }
+  return [...new Set(requiredPaths)].toSorted((left, right) => left.localeCompare(right));
+};
+
+const hasMissingRequiredRuntimePostBuildOutput = (deps) => {
+  return listRequiredRuntimePostBuildOutputs(deps).some(
+    (filePath) => statMtime(filePath, deps.fs) == null,
+  );
+};
+
 export const resolveBuildRequirement = (deps) => {
   if (deps.env.OPENCLAW_FORCE_BUILD === "1") {
     return { shouldBuild: true, reason: "force_build" };
@@ -358,6 +646,10 @@ export const resolveRuntimePostBuildRequirement = (deps) => {
     return { shouldSync: true, reason: "force_runtime_postbuild" };
   }
 
+  if (hasMissingRequiredRuntimePostBuildOutput(deps)) {
+    return { shouldSync: true, reason: "missing_runtime_postbuild_output" };
+  }
+
   const stamp = readRuntimePostBuildStamp(deps);
   if (stamp.mtime == null) {
     return { shouldSync: true, reason: "missing_runtime_postbuild_stamp" };
@@ -371,6 +663,7 @@ export const resolveRuntimePostBuildRequirement = (deps) => {
     return { shouldSync: true, reason: "build_stamp_newer" };
   }
 
+  const builtBundledPluginIds = listBuiltBundledPluginEntries(deps).map(({ id }) => id);
   const currentHead = resolveGitHead(deps);
   if (currentHead && !stamp.head) {
     return { shouldSync: true, reason: "runtime_postbuild_stamp_missing_head" };
@@ -383,6 +676,16 @@ export const resolveRuntimePostBuildRequirement = (deps) => {
     if (dirty === true) {
       return { shouldSync: true, reason: "dirty_runtime_postbuild_inputs" };
     }
+    if (
+      dirty === false &&
+      hasBundledPluginRuntimeDependencyTreeMismatch({
+        cwd: deps.cwd,
+        mode: "fast",
+        pluginIds: builtBundledPluginIds,
+      })
+    ) {
+      return { shouldSync: true, reason: "missing_runtime_postbuild_output" };
+    }
     if (dirty === false) {
       return { shouldSync: false, reason: "clean" };
     }
@@ -390,6 +693,16 @@ export const resolveRuntimePostBuildRequirement = (deps) => {
 
   if (hasRuntimePostBuildInputMtimeChanged(stamp.mtime, deps)) {
     return { shouldSync: true, reason: "runtime_postbuild_input_mtime_newer" };
+  }
+
+  if (
+    hasBundledPluginRuntimeDependencyTreeMismatch({
+      cwd: deps.cwd,
+      mode: "full",
+      pluginIds: builtBundledPluginIds,
+    })
+  ) {
+    return { shouldSync: true, reason: "missing_runtime_postbuild_output" };
   }
 
   return { shouldSync: false, reason: "clean" };
@@ -410,6 +723,7 @@ const BUILD_REASON_LABELS = {
 
 const RUNTIME_POSTBUILD_REASON_LABELS = {
   force_runtime_postbuild: "forced by OPENCLAW_FORCE_RUNTIME_POSTBUILD",
+  missing_runtime_postbuild_output: "required runtime postbuild output missing",
   missing_runtime_postbuild_stamp: "runtime postbuild stamp missing",
   missing_build_stamp: "build stamp missing",
   build_stamp_newer: "build stamp newer than runtime postbuild stamp",
@@ -751,7 +1065,7 @@ const withRunNodeBuildLock = async (deps, callback) => {
 
 const syncRuntimeArtifacts = async (deps) => {
   try {
-    await deps.runRuntimePostBuild({ cwd: deps.cwd, env: deps.env });
+    await deps.runRuntimePostBuild({ cwd: deps.cwd, env: createRuntimePostBuildEnv(deps) });
   } catch (error) {
     logRunner(
       `Failed to write runtime build artifacts: ${error?.message ?? "unknown error"}`,
@@ -797,8 +1111,6 @@ const writeBuildStamp = (deps) => {
     logRunner(`Failed to write build stamp: ${error?.message ?? "unknown error"}`, deps);
   }
 };
-
-const shouldSkipCleanWatchRuntimeSync = (deps) => deps.env.OPENCLAW_WATCH_MODE === "1";
 
 const isGatewayClientCommand = (args) =>
   args[0] === "gateway" && (args[1] === "call" || args[1] === "status");
@@ -851,12 +1163,18 @@ export async function runNodeMain(params = {}) {
       buildRequirement = { shouldBuild: false, reason: "gateway_client_existing_dist" };
     }
     if (!buildRequirement.shouldBuild) {
-      if (!useExistingGatewayClientDist && !shouldSkipCleanWatchRuntimeSync(deps)) {
+      if (!useExistingGatewayClientDist) {
         const runtimePostBuildRequirement = resolveRuntimePostBuildRequirement(deps);
-        if (runtimePostBuildRequirement.shouldSync) {
+        if (
+          runtimePostBuildRequirement.shouldSync &&
+          !shouldSkipWatchModeRuntimePostBuild(deps, runtimePostBuildRequirement)
+        ) {
           const synced = await withRunNodeBuildLock(deps, async () => {
             const lockedRuntimePostBuildRequirement = resolveRuntimePostBuildRequirement(deps);
-            if (!lockedRuntimePostBuildRequirement.shouldSync) {
+            if (
+              !lockedRuntimePostBuildRequirement.shouldSync ||
+              shouldSkipWatchModeRuntimePostBuild(deps, lockedRuntimePostBuildRequirement)
+            ) {
               return true;
             }
             logRunner(
@@ -878,7 +1196,10 @@ export async function runNodeMain(params = {}) {
       const lockedBuildRequirement = resolveBuildRequirement(deps);
       if (!lockedBuildRequirement.shouldBuild) {
         const runtimePostBuildRequirement = resolveRuntimePostBuildRequirement(deps);
-        if (!runtimePostBuildRequirement.shouldSync) {
+        if (
+          !runtimePostBuildRequirement.shouldSync ||
+          shouldSkipWatchModeRuntimePostBuild(deps, runtimePostBuildRequirement)
+        ) {
           return 0;
         }
         logRunner(

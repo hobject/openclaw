@@ -29,14 +29,61 @@ const GENERATED_A2UI_BUNDLE_HASH = "src/canvas-host/a2ui/.bundle.hash";
 const DIST_ENTRY = "dist/entry.js";
 const BUILD_STAMP = `dist/${BUILD_STAMP_FILE}`;
 const RUNTIME_POSTBUILD_STAMP = `dist/${RUNTIME_POSTBUILD_STAMP_FILE}`;
+const DIST_CHANNEL_CATALOG = "dist/channel-catalog.json";
+const DIST_PLUGIN_SDK_ROOT_ALIAS = "dist/plugin-sdk/root-alias.cjs";
+const DIST_PLUGIN_SDK_INDEX = "dist/plugin-sdk/index.js";
+const DIST_PLUGIN_SDK_JSON_STORE = "dist/plugin-sdk/json-store.js";
+const DIST_PLUGIN_SDK_STATE_PATHS = "dist/plugin-sdk/state-paths.js";
+const DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE = "dist/extensions/node_modules/openclaw/package.json";
+const DIST_EXTENSION_OPENCLAW_ALIAS_INDEX =
+  "dist/extensions/node_modules/openclaw/plugin-sdk/index.js";
+const DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE =
+  "dist/extensions/node_modules/openclaw/plugin-sdk/json-store.js";
+const DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS =
+  "dist/extensions/node_modules/openclaw/plugin-sdk/state-paths.js";
 const QA_LAB_PLUGIN_SDK_ENTRY = "dist/plugin-sdk/qa-lab.js";
 const QA_RUNTIME_PLUGIN_SDK_ENTRY = "dist/plugin-sdk/qa-runtime.js";
+const DIST_EXTENSION_OPENCLAW_ALIAS_QA_RUNTIME =
+  "dist/extensions/node_modules/openclaw/plugin-sdk/qa-runtime.js";
 const EXTENSION_SRC = bundledPluginFile("demo", "src/index.ts");
 const EXTENSION_MANIFEST = bundledPluginFile("demo", "openclaw.plugin.json");
 const EXTENSION_PACKAGE = bundledPluginFile("demo", "package.json");
 const EXTENSION_README = bundledPluginFile("demo", "README.md");
+const QA_LAB_SOURCE_MANIFEST = bundledPluginFile("qa-lab", "openclaw.plugin.json");
+const QA_LAB_SOURCE_PACKAGE = bundledPluginFile("qa-lab", "package.json");
+const QA_LAB_SOURCE_CLI = bundledPluginFile("qa-lab", "cli.ts");
+const QA_LAB_SOURCE_RUNTIME_API = bundledPluginFile("qa-lab", "runtime-api.ts");
+const DIST_EXTENSION_SRC_INDEX = bundledDistPluginFile("demo", "src/index.js");
+const DIST_EXTENSION_STRAY_RUNTIME_ASSET = bundledDistPluginFile("demo", "mcp-proxy.mjs");
 const DIST_EXTENSION_MANIFEST = bundledDistPluginFile("demo", "openclaw.plugin.json");
 const DIST_EXTENSION_PACKAGE = bundledDistPluginFile("demo", "package.json");
+const DIST_RUNTIME_EXTENSION_SRC_INDEX = "dist-runtime/extensions/demo/src/index.js";
+const DIST_RUNTIME_EXTENSION_MANIFEST = "dist-runtime/extensions/demo/openclaw.plugin.json";
+const DIST_RUNTIME_EXTENSION_PACKAGE = "dist-runtime/extensions/demo/package.json";
+const DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP = ".artifacts/bundled-runtime-deps-stamps/demo.json";
+const DIST_EXTENSION_RUNTIME_DEP_FILE = bundledDistPluginFile(
+  "demo",
+  "node_modules/direct/index.js",
+);
+const DIFFS_EXTENSION_SRC = bundledPluginFile("diffs", "src/index.ts");
+const DIFFS_EXTENSION_MANIFEST = bundledPluginFile("diffs", "openclaw.plugin.json");
+const DIFFS_EXTENSION_PACKAGE = bundledPluginFile("diffs", "package.json");
+const DIFFS_EXTENSION_ASSET_SOURCE = bundledPluginFile("diffs", "assets/viewer-runtime.js");
+const DIFFS_EXTENSION_SKILL = bundledPluginFile("diffs", "skills/diffs/SKILL.md");
+const DIST_DIFFS_EXTENSION_SRC_INDEX = bundledDistPluginFile("diffs", "src/index.js");
+const DIST_DIFFS_EXTENSION_MANIFEST = bundledDistPluginFile("diffs", "openclaw.plugin.json");
+const DIST_DIFFS_EXTENSION_PACKAGE = bundledDistPluginFile("diffs", "package.json");
+const DIST_DIFFS_EXTENSION_ASSET = bundledDistPluginFile("diffs", "assets/viewer-runtime.js");
+const DIST_DIFFS_EXTENSION_SKILL = bundledDistPluginFile("diffs", "skills/diffs/SKILL.md");
+const DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX = "dist-runtime/extensions/diffs/src/index.js";
+const DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST = "dist-runtime/extensions/diffs/openclaw.plugin.json";
+const DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE = "dist-runtime/extensions/diffs/package.json";
+const DIST_RUNTIME_DIFFS_EXTENSION_ASSET = "dist-runtime/extensions/diffs/assets/viewer-runtime.js";
+const DIST_RUNTIME_DIFFS_EXTENSION_SKILL = "dist-runtime/extensions/diffs/skills/diffs/SKILL.md";
+const DIST_QA_LAB_CLI = bundledDistPluginFile("qa-lab", "cli.js");
+const DIST_QA_LAB_RUNTIME_API = bundledDistPluginFile("qa-lab", "runtime-api.js");
+const DIST_QA_LAB_MANIFEST = bundledDistPluginFile("qa-lab", "openclaw.plugin.json");
+const DIST_QA_LAB_PACKAGE = bundledDistPluginFile("qa-lab", "package.json");
 
 const OLD_TIME = new Date("2026-03-13T10:00:00.000Z");
 const BUILD_TIME = new Date("2026-03-13T12:00:00.000Z");
@@ -48,6 +95,137 @@ const BASE_PROJECT_FILES = {
   [DIST_ENTRY]: "console.log('built');\n",
   [BUILD_STAMP]: '{"head":"abc123"}\n',
 } as const;
+
+const CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS = [
+  DIST_PLUGIN_SDK_INDEX,
+  DIST_PLUGIN_SDK_JSON_STORE,
+  DIST_PLUGIN_SDK_STATE_PATHS,
+] as const;
+
+const CURRENT_STAGED_ALIAS_OUTPUT_PATHS = [
+  DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+  DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+  DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE,
+  DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+] as const;
+
+const PRIVATE_QA_SOURCE_PATHS = [
+  QA_LAB_SOURCE_MANIFEST,
+  QA_LAB_SOURCE_PACKAGE,
+  QA_LAB_SOURCE_CLI,
+  QA_LAB_SOURCE_RUNTIME_API,
+] as const;
+
+const PRIVATE_QA_DIST_OUTPUT_PATHS = [
+  QA_LAB_PLUGIN_SDK_ENTRY,
+  QA_RUNTIME_PLUGIN_SDK_ENTRY,
+  DIST_QA_LAB_CLI,
+  DIST_QA_LAB_RUNTIME_API,
+  DIST_QA_LAB_MANIFEST,
+  DIST_QA_LAB_PACKAGE,
+  DIST_EXTENSION_OPENCLAW_ALIAS_QA_RUNTIME,
+] as const;
+
+function createBundledDistMetadataFiles() {
+  return {
+    [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+    [DIST_EXTENSION_PACKAGE]:
+      JSON.stringify(
+        {
+          name: "@openclaw/demo",
+          openclaw: {
+            extensions: ["./index.js"],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+  };
+}
+
+function createCurrentRuntimePostBuildFiles() {
+  return {
+    [RUNTIME_POSTBUILD_STAMP]: '{"head":"abc123"}\n',
+    [DIST_CHANNEL_CATALOG]: '{"entries":[]}\n',
+    [DIST_PLUGIN_SDK_ROOT_ALIAS]: "module.exports = {};\n",
+    [DIST_PLUGIN_SDK_INDEX]: "export {};\n",
+    [DIST_PLUGIN_SDK_JSON_STORE]: "export {};\n",
+    [DIST_PLUGIN_SDK_STATE_PATHS]: "export {};\n",
+    [DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE]:
+      JSON.stringify(
+        {
+          name: "openclaw",
+          type: "module",
+          exports: {
+            "./plugin-sdk": "./plugin-sdk/index.js",
+            "./plugin-sdk/*": "./plugin-sdk/*.js",
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    [DIST_EXTENSION_OPENCLAW_ALIAS_INDEX]: "export {};\n",
+    [DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE]: "export {};\n",
+    [DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS]: "export {};\n",
+    [DIST_RUNTIME_EXTENSION_SRC_INDEX]: "export {};\n",
+    [DIST_RUNTIME_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+    [DIST_RUNTIME_EXTENSION_PACKAGE]:
+      JSON.stringify(
+        {
+          name: "@openclaw/demo",
+          openclaw: {
+            extensions: ["./src/index.js"],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+  };
+}
+
+function createStalePrivateQaRuntimeFiles() {
+  return {
+    [QA_LAB_SOURCE_MANIFEST]: '{"id":"qa-lab","configSchema":{"type":"object"}}\n',
+    [QA_LAB_SOURCE_PACKAGE]:
+      JSON.stringify(
+        {
+          name: "@openclaw/qa-lab",
+          openclaw: {
+            extensions: ["./cli.ts", "./runtime-api.ts"],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    [QA_LAB_SOURCE_CLI]: "export const qaLabCli = true;\n",
+    [QA_LAB_SOURCE_RUNTIME_API]: "export const qaLabRuntime = true;\n",
+    [DIST_QA_LAB_CLI]: "export const qaLabCli = true;\n",
+    [DIST_QA_LAB_RUNTIME_API]: "export const qaLabRuntime = true;\n",
+    [DIST_QA_LAB_MANIFEST]: '{"id":"qa-lab","configSchema":{"type":"object"}}\n',
+    [DIST_QA_LAB_PACKAGE]:
+      JSON.stringify(
+        {
+          name: "@openclaw/qa-lab",
+          openclaw: {
+            extensions: ["./cli.js", "./runtime-api.js"],
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    [QA_LAB_PLUGIN_SDK_ENTRY]: "export const qaLab = true;\n",
+    [QA_RUNTIME_PLUGIN_SDK_ENTRY]: "export const qaRuntime = true;\n",
+    [DIST_EXTENSION_OPENCLAW_ALIAS_QA_RUNTIME]: "export const qaRuntime = true;\n",
+  };
+}
+
+function createCurrentRuntimePostBuildFilesWithout(...missingPaths: string[]) {
+  const files: Record<string, string> = { ...createCurrentRuntimePostBuildFiles() };
+  for (const missingPath of missingPaths) {
+    delete files[missingPath];
+  }
+  return files;
+}
 
 function createExitedProcess(code: number | null, signal: string | null = null) {
   return {
@@ -668,14 +846,125 @@ describe("run-node script", () => {
     });
   });
 
-  it("skips runtime postbuild restaging in watch mode when dist is already current", async () => {
+  it("ignores stale private QA outputs during non-QA runtime postbuild checks", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       await setupTrackedProject(tmp, {
         files: {
           [ROOT_SRC]: "export const value = 1;\n",
+          ...createCurrentRuntimePostBuildFiles(),
+          ...createStalePrivateQaRuntimeFiles(),
         },
-        oldPaths: [ROOT_SRC, ROOT_TSCONFIG, ROOT_PACKAGE],
-        buildPaths: [DIST_ENTRY, BUILD_STAMP],
+        oldPaths: [...PRIVATE_QA_SOURCE_PATHS, ROOT_SRC, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+          ...PRIVATE_QA_DIST_OUTPUT_PATHS,
+        ],
+      });
+
+      expect(
+        resolveRuntimePostBuildRequirement(
+          createBuildRequirementDeps(tmp, {
+            gitHead: "abc123\n",
+            gitStatus: "",
+          }),
+        ),
+      ).toEqual({
+        shouldSync: false,
+        reason: "clean",
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: "",
+      });
+
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).not.toHaveBeenCalled();
+    });
+  });
+
+  it("requires private QA wrappers when private QA runtime outputs are enabled", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          ...createCurrentRuntimePostBuildFiles(),
+          ...createStalePrivateQaRuntimeFiles(),
+        },
+        oldPaths: [...PRIVATE_QA_SOURCE_PATHS, ROOT_SRC, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+          ...PRIVATE_QA_DIST_OUTPUT_PATHS,
+        ],
+      });
+
+      expect(
+        resolveRuntimePostBuildRequirement(
+          createBuildRequirementDeps(tmp, {
+            env: { OPENCLAW_BUILD_PRIVATE_QA: "1" },
+            gitHead: "abc123\n",
+            gitStatus: "",
+          }),
+        ),
+      ).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("skips runtime postbuild restaging in watch mode when staged runtime artifacts are current", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
       });
 
       const runRuntimePostBuild = vi.fn();
@@ -697,15 +986,653 @@ describe("run-node script", () => {
     });
   });
 
+  it("restages runtime artifacts in watch mode when required staged outputs are missing", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: "",
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("rebuilds in watch mode when bundled plugin package entries need new dist outputs", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./new-entry.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [bundledPluginFile("demo", "new-entry.ts")]: "export default 1;\n",
+          [bundledDistPluginFile("demo", "index.js")]: "export default 1;\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./index.js"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          bundledPluginFile("demo", "new-entry.ts"),
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          bundledDistPluginFile("demo", "index.js"),
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const spawnCalls: string[][] = [];
+      const spawn = (cmd: string, args: string[]) => {
+        spawnCalls.push([cmd, ...args]);
+        if (cmd === process.execPath && args[0] === "scripts/tsdown-build.mjs") {
+          fsSync.mkdirSync(
+            path.dirname(resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js"))),
+            {
+              recursive: true,
+            },
+          );
+          fsSync.writeFileSync(
+            resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js")),
+            "export default 1;\n",
+            "utf8",
+          );
+        }
+        return createExitedProcess(0);
+      };
+      const { spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: ` M ${EXTENSION_PACKAGE}\n`,
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([expectedBuildSpawn(), statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("rebuilds before syncing missing runtime outputs when bundled plugin package entries need new dist outputs", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./new-entry.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [bundledPluginFile("demo", "new-entry.ts")]: "export default 1;\n",
+          [bundledDistPluginFile("demo", "index.js")]: "export default 1;\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./index.js"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_CHANNEL_CATALOG),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          bundledPluginFile("demo", "new-entry.ts"),
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          bundledDistPluginFile("demo", "index.js"),
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const spawnCalls: string[][] = [];
+      const spawn = (cmd: string, args: string[]) => {
+        spawnCalls.push([cmd, ...args]);
+        if (cmd === process.execPath && args[0] === "scripts/tsdown-build.mjs") {
+          fsSync.mkdirSync(
+            path.dirname(resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js"))),
+            {
+              recursive: true,
+            },
+          );
+          fsSync.writeFileSync(
+            resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js")),
+            "export default 1;\n",
+            "utf8",
+          );
+        }
+        return createExitedProcess(0);
+      };
+      const { spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: ` M ${EXTENSION_PACKAGE}\n`,
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([expectedBuildSpawn(), statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("skips runtime postbuild in watch mode for dirty bundled plugin package metadata when dist is current", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+                version: "2.0.0",
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.js"],
+                },
+                version: "1.0.0",
+              },
+              null,
+              2,
+            ) + "\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: ` M ${EXTENSION_PACKAGE}\n`,
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).not.toHaveBeenCalled();
+    });
+  });
+
+  it("restages runtime postbuild in watch mode for dirty bundled plugin skill edits", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const diffsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/diffs",
+            openclaw: {
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+      const diffsManifest =
+        '{"id":"diffs","configSchema":{"type":"object"},"skills":["./skills"]}\n';
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [DIFFS_EXTENSION_SRC]: "export const diffs = true;\n",
+          [DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIFFS_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/diffs",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_RUNTIME_DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          DIFFS_EXTENSION_SRC,
+          DIFFS_EXTENSION_MANIFEST,
+          DIFFS_EXTENSION_PACKAGE,
+          DIFFS_EXTENSION_SKILL,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_DIFFS_EXTENSION_MANIFEST,
+          DIST_DIFFS_EXTENSION_PACKAGE,
+          DIST_DIFFS_EXTENSION_SKILL,
+          DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST,
+          DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DIFFS_EXTENSION_SKILL,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: ` M ${DIFFS_EXTENSION_SKILL}\n`,
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledOnce();
+    });
+  });
+
+  it("preserves package rewrite skips in watch mode when git status is unavailable", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./new-entry.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [bundledPluginFile("demo", "new-entry.ts")]: "export default 1;\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_PLUGIN_SDK_ROOT_ALIAS),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          bundledPluginFile("demo", "new-entry.ts"),
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn(async () => {
+        await writeProjectFiles(tmp, {
+          ...createCurrentRuntimePostBuildFiles(),
+        });
+      });
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cwd: tmp,
+          env: expect.objectContaining({
+            OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS: "demo",
+          }),
+        }),
+      );
+    });
+  });
+
+  it("rebuilds in watch mode when other dirty runtime inputs accompany an unbuilt package entry", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const diffsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/diffs",
+            openclaw: {
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+      const diffsManifest =
+        '{"id":"diffs","configSchema":{"type":"object"},"skills":["./skills"]}\n';
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./new-entry.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [bundledPluginFile("demo", "new-entry.ts")]: "export default 1;\n",
+          [bundledDistPluginFile("demo", "index.js")]: "export default 1;\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./index.js"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_SRC]: "export const diffs = true;\n",
+          [DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIFFS_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/diffs",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_RUNTIME_DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          bundledPluginFile("demo", "new-entry.ts"),
+          DIFFS_EXTENSION_SRC,
+          DIFFS_EXTENSION_MANIFEST,
+          DIFFS_EXTENSION_PACKAGE,
+          DIFFS_EXTENSION_SKILL,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          bundledDistPluginFile("demo", "index.js"),
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_DIFFS_EXTENSION_MANIFEST,
+          DIST_DIFFS_EXTENSION_PACKAGE,
+          DIST_DIFFS_EXTENSION_SKILL,
+          DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST,
+          DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DIFFS_EXTENSION_SKILL,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const runRuntimePostBuild = vi.fn();
+      const spawnCalls: string[][] = [];
+      const spawn = (cmd: string, args: string[]) => {
+        spawnCalls.push([cmd, ...args]);
+        if (cmd === process.execPath && args[0] === "scripts/tsdown-build.mjs") {
+          fsSync.mkdirSync(
+            path.dirname(resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js"))),
+            {
+              recursive: true,
+            },
+          );
+          fsSync.writeFileSync(
+            resolvePath(tmp, bundledDistPluginFile("demo", "new-entry.js")),
+            "export default 1;\n",
+            "utf8",
+          );
+        }
+        return createExitedProcess(0);
+      };
+      const { spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: ` M ${EXTENSION_PACKAGE}\n M ${DIFFS_EXTENSION_SKILL}\n`,
+      });
+      const exitCode = await runStatusCommand({
+        tmp,
+        spawn,
+        spawnSync,
+        env: { OPENCLAW_WATCH_MODE: "1" },
+        runRuntimePostBuild,
+      });
+
+      expect(exitCode).toBe(0);
+      expect(spawnCalls).toEqual([expectedBuildSpawn(), statusCommandSpawn()]);
+      expect(runRuntimePostBuild).toHaveBeenCalledOnce();
+    });
+  });
+
   it("skips runtime postbuild restaging when the runtime stamp is current", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       await setupTrackedProject(tmp, {
         files: {
           [ROOT_SRC]: "export const value = 1;\n",
-          [RUNTIME_POSTBUILD_STAMP]: '{"head":"abc123"}\n',
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
         },
-        oldPaths: [ROOT_SRC, ROOT_TSCONFIG, ROOT_PACKAGE],
-        buildPaths: [DIST_ENTRY, BUILD_STAMP, RUNTIME_POSTBUILD_STAMP],
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
       });
 
       const runRuntimePostBuild = vi.fn();
@@ -732,7 +1659,8 @@ describe("run-node script", () => {
         files: {
           [ROOT_SRC]: "export const value = 1;\n",
           [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
-          [RUNTIME_POSTBUILD_STAMP]: '{"head":"abc123"}\n',
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
         },
         buildPaths: [
           ROOT_SRC,
@@ -742,6 +1670,11 @@ describe("run-node script", () => {
           DIST_ENTRY,
           BUILD_STAMP,
           RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
         ],
       });
 
@@ -779,6 +1712,7 @@ describe("run-node script", () => {
         activePostbuilds += 1;
         maxActivePostbuilds = Math.max(maxActivePostbuilds, activePostbuilds);
         await new Promise((resolve) => setTimeout(resolve, 25));
+        await writeProjectFiles(tmp, createCurrentRuntimePostBuildFiles());
         activePostbuilds -= 1;
       });
       const { spawn, spawnSync } = createSpawnRecorder({
@@ -809,6 +1743,93 @@ describe("run-node script", () => {
         ]),
       ).resolves.toEqual([0, 0]);
 
+      expect(runRuntimePostBuild).toHaveBeenCalledTimes(1);
+      expect(maxActivePostbuilds).toBe(1);
+      expect(fsSync.existsSync(path.join(tmp, ".artifacts", "run-node-build.lock"))).toBe(false);
+    });
+  });
+
+  it("serializes watch-mode runtime postbuild restaging across concurrent launchers", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+        ],
+      });
+
+      let activePostbuilds = 0;
+      let maxActivePostbuilds = 0;
+      const runRuntimePostBuild = vi.fn(async () => {
+        activePostbuilds += 1;
+        maxActivePostbuilds = Math.max(maxActivePostbuilds, activePostbuilds);
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        await writeProjectFiles(tmp, createCurrentRuntimePostBuildFiles());
+        activePostbuilds -= 1;
+      });
+      const { spawnCalls, spawn, spawnSync } = createSpawnRecorder({
+        gitHead: "abc123\n",
+        gitStatus: "",
+      });
+
+      await expect(
+        Promise.all([
+          runStatusCommand({
+            tmp,
+            spawn,
+            spawnSync,
+            env: {
+              OPENCLAW_WATCH_MODE: "1",
+              OPENCLAW_RUN_NODE_BUILD_LOCK_POLL_MS: "1",
+            },
+            runRuntimePostBuild,
+          }),
+          runStatusCommand({
+            tmp,
+            spawn,
+            spawnSync,
+            env: {
+              OPENCLAW_WATCH_MODE: "1",
+              OPENCLAW_RUN_NODE_BUILD_LOCK_POLL_MS: "1",
+            },
+            runRuntimePostBuild,
+          }),
+        ]),
+      ).resolves.toEqual([0, 0]);
+
+      expect(spawnCalls).toEqual([statusCommandSpawn(), statusCommandSpawn()]);
       expect(runRuntimePostBuild).toHaveBeenCalledTimes(1);
       expect(maxActivePostbuilds).toBe(1);
       expect(fsSync.existsSync(path.join(tmp, ".artifacts", "run-node-build.lock"))).toBe(false);
@@ -1126,6 +2147,40 @@ describe("run-node script", () => {
     });
   });
 
+  it("treats fallback bundled plugin entry packages as build-relevant when their built output is missing", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [bundledPluginFile("demo", "index.ts")]: "export default 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]: '{"name":"@openclaw/demo"}\n',
+        },
+        oldPaths: [
+          ROOT_SRC,
+          bundledPluginFile("demo", "index.ts"),
+          EXTENSION_MANIFEST,
+          EXTENSION_PACKAGE,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [DIST_ENTRY, BUILD_STAMP],
+      });
+
+      const requirement = resolveBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: ` M ${EXTENSION_PACKAGE}\n`,
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldBuild: true,
+        reason: "dirty_watched_tree",
+      });
+    });
+  });
+
   it("reports a clean tree explicitly when dist is current", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       await setupTrackedProject(tmp, {
@@ -1155,10 +2210,34 @@ describe("run-node script", () => {
       await setupTrackedProject(tmp, {
         files: {
           [ROOT_SRC]: "export const value = 1;\n",
-          [RUNTIME_POSTBUILD_STAMP]: '{"head":"abc123"}\n',
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
         },
-        oldPaths: [ROOT_SRC, ROOT_TSCONFIG, ROOT_PACKAGE],
-        buildPaths: [DIST_ENTRY, BUILD_STAMP, RUNTIME_POSTBUILD_STAMP],
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
       });
 
       const requirement = resolveRuntimePostBuildRequirement(
@@ -1175,13 +2254,1043 @@ describe("run-node script", () => {
     });
   });
 
+  it("derives the runtime dist root from cwd for direct freshness checks", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const { distRoot: _distRoot, ...runtimeDeps } = createBuildRequirementDeps(tmp, {
+        gitHead: "abc123\n",
+        gitStatus: "",
+      });
+
+      expect(resolveRuntimePostBuildRequirement(runtimeDeps)).toEqual({
+        shouldSync: false,
+        reason: "clean",
+      });
+    });
+  });
+
+  it("reports missing staged runtime outputs before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("reports missing dist-runtime overlay outputs before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_RUNTIME_EXTENSION_SRC_INDEX),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("reports missing staged runtime dependency outputs before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            dependencies: {
+              direct: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                dependencies: {
+                  direct: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]: '{"fingerprint":"demo"}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("detects corrupted staged runtime dependency trees before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            dependencies: {
+              direct: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                dependencies: {
+                  direct: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_EXTENSION_RUNTIME_DEP_FILE]: "module.exports = 1;\n",
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]:
+            '{"fingerprint":"demo","stagedNodeModules":true,"nodeModulesTreeFingerprint":"expected-tree"}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_RUNTIME_DEP_FILE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("restages when staged runtime dependency tree state drifts from its stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            dependencies: {
+              direct: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                dependencies: {
+                  direct: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_EXTENSION_RUNTIME_DEP_FILE]: "module.exports = 1;\n",
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]:
+            '{"fingerprint":"demo","stagedNodeModules":true,"nodeModulesTreeFingerprint":"expected-tree","nodeModulesTreeEntryCount":0,"nodeModulesTreeLatestMtimeMs":0}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_RUNTIME_DEP_FILE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("restages legacy runtime-deps stamps before trusting staged dependency trees", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            dependencies: {
+              direct: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                dependencies: {
+                  direct: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_EXTENSION_RUNTIME_DEP_FILE]: "module.exports = 1;\n",
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]: '{"fingerprint":"demo"}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_RUNTIME_DEP_FILE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("accepts empty optional-only runtime-deps stages when the stamp records no node_modules tree", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            optionalDependencies: {
+              optional: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                optionalDependencies: {
+                  optional: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]:
+            '{"fingerprint":"demo","stagedNodeModules":false}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: false,
+        reason: "clean",
+      });
+    });
+  });
+
+  it("treats unexpected staged runtime dependency trees as stale when the stamp records none", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const runtimeDepsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/demo",
+            optionalDependencies: {
+              optional: "1.0.0",
+            },
+            openclaw: {
+              bundle: {
+                stageRuntimeDependencies: true,
+              },
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                optionalDependencies: {
+                  optional: "1.0.0",
+                },
+                openclaw: {
+                  bundle: {
+                    stageRuntimeDependencies: true,
+                  },
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [DIST_EXTENSION_PACKAGE]: runtimeDepsPackageJson,
+          [DIST_EXTENSION_RUNTIME_DEP_FILE]: "module.exports = 1;\n",
+          [DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP]:
+            '{"fingerprint":"demo","stagedNodeModules":false}\n',
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          DIST_EXTENSION_RUNTIME_DEP_FILE,
+          DIST_RUNTIME_DEMO_RUNTIME_DEPS_STAMP,
+          DIST_RUNTIME_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_EXTENSION_MANIFEST,
+          DIST_RUNTIME_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("reports missing bundled plugin metadata when built plugin js exists before metadata copy", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("reports missing copied static assets before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const diffsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/diffs",
+            openclaw: {
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [DIFFS_EXTENSION_SRC]: "export const diffs = true;\n",
+          [DIFFS_EXTENSION_MANIFEST]: '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIFFS_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/diffs",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_ASSET_SOURCE]: "export const viewer = true;\n",
+          [DIST_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_DIFFS_EXTENSION_MANIFEST]: '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIST_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST]:
+            '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_RUNTIME_DIFFS_EXTENSION_ASSET]: "export const viewer = true;\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          DIFFS_EXTENSION_SRC,
+          DIFFS_EXTENSION_MANIFEST,
+          DIFFS_EXTENSION_PACKAGE,
+          DIFFS_EXTENSION_ASSET_SOURCE,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_DIFFS_EXTENSION_MANIFEST,
+          DIST_DIFFS_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST,
+          DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE,
+          DIST_RUNTIME_DIFFS_EXTENSION_ASSET,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("treats static extension assets as dist-only outputs during clean runtime postbuild checks", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const diffsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/diffs",
+            openclaw: {
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [DIFFS_EXTENSION_SRC]: "export const diffs = true;\n",
+          [DIFFS_EXTENSION_MANIFEST]: '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIFFS_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/diffs",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_ASSET_SOURCE]: "export const viewer = true;\n",
+          [DIST_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_DIFFS_EXTENSION_MANIFEST]: '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIST_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_DIFFS_EXTENSION_ASSET]: "export const viewer = true;\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST]:
+            '{"id":"diffs","configSchema":{"type":"object"}}\n',
+          [DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          DIFFS_EXTENSION_SRC,
+          DIFFS_EXTENSION_MANIFEST,
+          DIFFS_EXTENSION_PACKAGE,
+          DIFFS_EXTENSION_ASSET_SOURCE,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_DIFFS_EXTENSION_MANIFEST,
+          DIST_DIFFS_EXTENSION_PACKAGE,
+          DIST_DIFFS_EXTENSION_ASSET,
+          DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST,
+          DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: false,
+        reason: "clean",
+      });
+    });
+  });
+
+  it("reports missing bundled plugin skill outputs before trusting the runtime postbuild stamp", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      const diffsPackageJson =
+        JSON.stringify(
+          {
+            name: "@openclaw/diffs",
+            openclaw: {
+              extensions: ["./src/index.js"],
+            },
+          },
+          null,
+          2,
+        ) + "\n";
+      const diffsManifest =
+        '{"id":"diffs","configSchema":{"type":"object"},"skills":["./skills"]}\n';
+
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [DIFFS_EXTENSION_SRC]: "export const diffs = true;\n",
+          [DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIFFS_EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/diffs",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          [DIST_DIFFS_EXTENSION_SKILL]: "# Diffs\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX]: "export {};\n",
+          [DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST]: diffsManifest,
+          [DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE]: diffsPackageJson,
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [
+          ROOT_SRC,
+          DIFFS_EXTENSION_SRC,
+          DIFFS_EXTENSION_MANIFEST,
+          DIFFS_EXTENSION_PACKAGE,
+          DIFFS_EXTENSION_SKILL,
+          ROOT_TSCONFIG,
+          ROOT_PACKAGE,
+        ],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_CHANNEL_CATALOG,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_DIFFS_EXTENSION_MANIFEST,
+          DIST_DIFFS_EXTENSION_PACKAGE,
+          DIST_DIFFS_EXTENSION_SKILL,
+          DIST_RUNTIME_DIFFS_EXTENSION_SRC_INDEX,
+          DIST_RUNTIME_DIFFS_EXTENSION_MANIFEST,
+          DIST_RUNTIME_DIFFS_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
+  it("ignores stray bundled plugin assets when deciding whether metadata must be restaged", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_STRAY_RUNTIME_ASSET]: "export {};\n",
+          ...createCurrentRuntimePostBuildFiles(),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_STRAY_RUNTIME_ASSET,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: false,
+        reason: "clean",
+      });
+    });
+  });
+
+  it("reports missing staged alias wrappers when built plugin js exists before metadata copy", async () => {
+    await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
+      await setupTrackedProject(tmp, {
+        files: {
+          [ROOT_SRC]: "export const value = 1;\n",
+          [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
+          [EXTENSION_PACKAGE]:
+            JSON.stringify(
+              {
+                name: "@openclaw/demo",
+                openclaw: {
+                  extensions: ["./src/index.ts"],
+                },
+              },
+              null,
+              2,
+            ) + "\n",
+          [DIST_EXTENSION_SRC_INDEX]: "export {};\n",
+          ...createCurrentRuntimePostBuildFilesWithout(DIST_EXTENSION_OPENCLAW_ALIAS_JSON_STORE),
+        },
+        oldPaths: [ROOT_SRC, EXTENSION_MANIFEST, EXTENSION_PACKAGE, ROOT_TSCONFIG, ROOT_PACKAGE],
+        buildPaths: [
+          DIST_ENTRY,
+          BUILD_STAMP,
+          RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_SRC_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_PACKAGE,
+          DIST_EXTENSION_OPENCLAW_ALIAS_INDEX,
+          DIST_EXTENSION_OPENCLAW_ALIAS_STATE_PATHS,
+        ],
+      });
+
+      const requirement = resolveRuntimePostBuildRequirement(
+        createBuildRequirementDeps(tmp, {
+          gitHead: "abc123\n",
+          gitStatus: "",
+        }),
+      );
+
+      expect(requirement).toEqual({
+        shouldSync: true,
+        reason: "missing_runtime_postbuild_output",
+      });
+    });
+  });
+
   it("reports dirty runtime postbuild inputs separately from rebuild inputs", async () => {
     await withTempDir({ prefix: "openclaw-run-node-" }, async (tmp) => {
       await setupTrackedProject(tmp, {
         files: {
           [ROOT_SRC]: "export const value = 1;\n",
           [EXTENSION_MANIFEST]: '{"id":"demo","configSchema":{"type":"object"}}\n',
-          [RUNTIME_POSTBUILD_STAMP]: '{"head":"abc123"}\n',
+          ...createBundledDistMetadataFiles(),
+          ...createCurrentRuntimePostBuildFiles(),
         },
         buildPaths: [
           ROOT_SRC,
@@ -1191,6 +3300,11 @@ describe("run-node script", () => {
           DIST_ENTRY,
           BUILD_STAMP,
           RUNTIME_POSTBUILD_STAMP,
+          DIST_PLUGIN_SDK_ROOT_ALIAS,
+          ...CURRENT_DIST_PLUGIN_SDK_RUNTIME_ENTRY_PATHS,
+          DIST_EXTENSION_MANIFEST,
+          DIST_EXTENSION_PACKAGE,
+          ...CURRENT_STAGED_ALIAS_OUTPUT_PATHS,
         ],
       });
 

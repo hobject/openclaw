@@ -57,7 +57,7 @@ function readBundledManifest(repoRoot: string, pluginId: string): Record<string,
 function readBundledPackageJson(repoRoot: string, pluginId: string) {
   return JSON.parse(
     fs.readFileSync(path.join(repoRoot, "dist", "extensions", pluginId, "package.json"), "utf8"),
-  ) as { openclaw?: { extensions?: string[] } };
+  ) as { openclaw?: { extensions?: string[]; setupEntry?: string } };
 }
 
 function bundledPluginDir(repoRoot: string, pluginId: string) {
@@ -187,6 +187,52 @@ describe("copyBundledPluginMetadata", () => {
           "channels.telegram.stale": { help: "stale hint" },
         },
       },
+    });
+  });
+
+  it("preserves the last built package entry metadata when watch mode blocks package rewrites", () => {
+    const repoRoot = makeRepoRoot("openclaw-bundled-plugin-watch-package-freeze-");
+    createPlugin(repoRoot, {
+      id: "demo",
+      packageName: "@openclaw/demo",
+      packageOpenClaw: { extensions: ["./new-entry.ts"], setupEntry: "./setup-entry.ts" },
+    });
+    writeJson(path.join(repoRoot, "dist", "extensions", "demo", "package.json"), {
+      name: "@openclaw/demo",
+      openclaw: { extensions: ["./index.js"], setupEntry: "./setup-entry.js" },
+    });
+
+    copyBundledPluginMetadataWithEnv({
+      repoRoot,
+      env: {
+        OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS: "demo",
+      } as NodeJS.ProcessEnv,
+    });
+
+    expect(readBundledPackageJson(repoRoot, "demo").openclaw).toEqual({
+      extensions: ["./index.js"],
+      setupEntry: "./setup-entry.js",
+    });
+  });
+
+  it("rewrites package metadata when the frozen dist package file is missing", () => {
+    const repoRoot = makeRepoRoot("openclaw-bundled-plugin-watch-package-recover-");
+    createPlugin(repoRoot, {
+      id: "demo",
+      packageName: "@openclaw/demo",
+      packageOpenClaw: { extensions: ["./new-entry.ts"], setupEntry: "./setup-entry.ts" },
+    });
+
+    copyBundledPluginMetadataWithEnv({
+      repoRoot,
+      env: {
+        OPENCLAW_RUNTIME_POSTBUILD_SKIP_PACKAGE_REWRITE_IDS: "demo",
+      } as NodeJS.ProcessEnv,
+    });
+
+    expect(readBundledPackageJson(repoRoot, "demo").openclaw).toEqual({
+      extensions: ["./new-entry.js"],
+      setupEntry: "./setup-entry.js",
     });
   });
 

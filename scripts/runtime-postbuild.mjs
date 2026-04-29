@@ -46,6 +46,31 @@ export function listStaticExtensionAssetOutputs(params = {}) {
     .toSorted((left, right) => left.localeCompare(right));
 }
 
+export function listStableRootRuntimeAliasOutputs(params = {}) {
+  const rootDir = params.rootDir ?? ROOT;
+  const distDir = path.join(rootDir, "dist");
+  const fsImpl = params.fs ?? fs;
+  let entries = [];
+  try {
+    entries = fsImpl.readdirSync(distDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  return entries
+    .flatMap((entry) => {
+      if (!entry.isFile()) {
+        return [];
+      }
+      const match = entry.name.match(ROOT_RUNTIME_ALIAS_PATTERN);
+      if (!match?.groups?.base) {
+        return [];
+      }
+      return [path.posix.join("dist", `${match.groups.base}.js`)];
+    })
+    .toSorted((left, right) => left.localeCompare(right));
+}
+
 export function copyStaticExtensionAssets(params = {}) {
   const rootDir = params.rootDir ?? ROOT;
   const assets = params.assets ?? STATIC_EXTENSION_ASSETS;
