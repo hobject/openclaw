@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
 import semverSatisfies from "semver/functions/satisfies.js";
 import { resolveNpmRunner } from "./npm-runner.mjs";
@@ -25,8 +26,31 @@ function readOptionalUtf8(filePath) {
   return fs.readFileSync(filePath, "utf8");
 }
 
-function removePathIfExists(targetPath) {
-  fs.rmSync(targetPath, { recursive: true, force: true });
+function removePathIfExists(targetPath, options = {}) {
+  const retryDelays = options.retryTransient ? TEMP_REMOVE_RETRY_DELAYS_MS : [];
+  for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    try {
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      return true;
+    } catch (error) {
+      if (!isTransientTempRemoveError(error)) {
+        throw error;
+      }
+      const delay = retryDelays[attempt];
+      if (delay === undefined) {
+        if (options.ignoreTransient) {
+          return false;
+        }
+        throw error;
+      }
+      sleepSync(delay);
+    }
+  }
+  return true;
+}
+
+function removeOwnedTempPathBestEffort(targetPath) {
+  return removePathIfExists(targetPath, { retryTransient: true, ignoreTransient: true });
 }
 
 function isTransientTempRemoveError(error) {
@@ -92,7 +116,7 @@ function replaceDirAtomically(targetPath, sourcePath) {
     targetParentDir,
     `.openclaw-runtime-deps-backup-${sanitizeTempPrefixSegment(path.basename(targetPath))}-`,
   );
-  removePathIfExists(backupPath);
+  removePathIfExists(backupPath, { retryTransient: true });
 
   let movedExistingTarget = false;
   try {
@@ -102,7 +126,7 @@ function replaceDirAtomically(targetPath, sourcePath) {
       movedExistingTarget = true;
     }
     fs.renameSync(sourcePath, targetPath);
-    removePathIfExists(backupPath);
+    removeOwnedTempPathBestEffort(backupPath);
   } catch (error) {
     if (movedExistingTarget && !fs.existsSync(targetPath) && fs.existsSync(backupPath)) {
       fs.renameSync(backupPath, targetPath);
@@ -128,7 +152,7 @@ function writeJsonAtomically(targetPath, value) {
     });
     fs.renameSync(tempPath, targetPath);
   } finally {
-    removePathIfExists(tempDir);
+    removeOwnedTempPathBestEffort(tempDir);
   }
 }
 
@@ -499,7 +523,7 @@ function createInstalledRuntimeClosureFingerprint(rootNodeModulesDir, dependency
     if (depRoot === null || !fs.existsSync(depRoot)) {
       return null;
     }
-    hash.update(`package:${depName}\n`);
+    hash.update(`package:${depName}:${fs.realpathSync(depRoot)}\n`);
     appendDirectoryFingerprint(hash, depRoot);
   }
   return hash.digest("hex");
@@ -886,6 +910,10 @@ function runNpmInstall(params) {
     CI: "1",
     npm_config_audit: "false",
     npm_config_dry_run: "false",
+    npm_config_fetch_retries: process.env.npm_config_fetch_retries ?? "5",
+    npm_config_fetch_retry_maxtimeout: process.env.npm_config_fetch_retry_maxtimeout ?? "120000",
+    npm_config_fetch_retry_mintimeout: process.env.npm_config_fetch_retry_mintimeout ?? "10000",
+    npm_config_fetch_timeout: process.env.npm_config_fetch_timeout ?? "300000",
     npm_config_fund: "false",
     npm_config_legacy_peer_deps: "true",
     npm_config_loglevel: "error",
@@ -1010,21 +1038,7 @@ function removeStaleRuntimeDepsTempDirs(pluginDir) {
       if (!shouldRemoveRuntimeDepsTempDir(targetPath)) {
         continue;
       }
-      for (let attempt = 0; attempt <= TEMP_REMOVE_RETRY_DELAYS_MS.length; attempt += 1) {
-        try {
-          removePathIfExists(targetPath);
-          break;
-        } catch (error) {
-          if (!isTransientTempRemoveError(error)) {
-            throw error;
-          }
-          const delay = TEMP_REMOVE_RETRY_DELAYS_MS[attempt];
-          if (delay === undefined) {
-            break;
-          }
-          sleepSync(delay);
-        }
-      }
+      removeOwnedTempPathBestEffort(targetPath);
     }
   }
 }
@@ -1120,7 +1134,7 @@ function stageInstalledRootRuntimeDeps(params) {
     });
     return true;
   } finally {
-    removePathIfExists(path.dirname(stagedNodeModulesDir));
+    removeOwnedTempPathBestEffort(path.dirname(stagedNodeModulesDir));
   }
 }
 
@@ -1212,7 +1226,7 @@ function installPluginRuntimeDeps(params) {
       generatedAt: new Date().toISOString(),
     });
   } finally {
-    removePathIfExists(tempInstallDir);
+    removeOwnedTempPathBestEffort(tempInstallDir);
   }
 }
 
@@ -1222,69 +1236,102 @@ export function stageBundledPluginRuntimeDeps(params = {}) {
     params.installPluginRuntimeDepsImpl ?? installPluginRuntimeDeps;
   const installAttempts = params.installAttempts ?? 3;
   const pruneConfig = resolveRuntimeDepPruneConfig(params);
+  const timingsEnabled =
+    params.timings ?? process.env.OPENCLAW_RUNTIME_DEPS_STAGING_TIMINGS === "1";
+  const runPluginPhase = (pluginId, label, action) => {
+    const startedAt = performance.now();
+    try {
+      return action();
+    } finally {
+      if (timingsEnabled) {
+        const durationMs = Math.round(performance.now() - startedAt);
+        console.error(
+          `stage-bundled-plugin-runtime-deps: ${pluginId} ${label} completed in ${durationMs}ms`,
+        );
+      }
+    }
+  };
   for (const pluginDir of listBundledPluginRuntimeDirs(repoRoot)) {
     const pluginId = path.basename(pluginDir);
     const sourcePluginRoot = resolveInstalledWorkspacePluginRoot(repoRoot, pluginId);
     const directDependencyPackageRoot = fs.existsSync(path.join(sourcePluginRoot, "package.json"))
       ? sourcePluginRoot
       : null;
-    const packageJson = sanitizeBundledManifestForRuntimeInstall(pluginDir);
+    const packageJson = runPluginPhase(pluginId, "sanitize manifest", () =>
+      sanitizeBundledManifestForRuntimeInstall(pluginDir),
+    );
     const nodeModulesDir = path.join(pluginDir, "node_modules");
     const stampPath = resolveRuntimeDepsStampPath(repoRoot, pluginId);
     const legacyStampPath = resolveLegacyRuntimeDepsStampPath(pluginDir);
-    removePathIfExists(legacyStampPath);
-    removeStaleRuntimeDepsTempDirs(pluginDir);
+    runPluginPhase(pluginId, "cleanup stale runtime dirs", () => {
+      removePathIfExists(legacyStampPath);
+      removeStaleRuntimeDepsTempDirs(pluginDir);
+    });
     if (!hasRuntimeDeps(packageJson) || !shouldStageRuntimeDeps(packageJson)) {
-      removePathIfExists(nodeModulesDir);
-      removePathIfExists(stampPath);
+      runPluginPhase(pluginId, "remove unstaged runtime deps", () => {
+        removePathIfExists(nodeModulesDir);
+        removePathIfExists(stampPath);
+      });
       continue;
     }
-    const cheapFingerprint = createRuntimeDepsCheapFingerprint(packageJson, pruneConfig, {
-      repoRoot,
-    });
+    const cheapFingerprint = runPluginPhase(pluginId, "cheap fingerprint", () =>
+      createRuntimeDepsCheapFingerprint(packageJson, pruneConfig, {
+        repoRoot,
+      }),
+    );
     const stamp = readRuntimeDepsStamp(stampPath);
-    const rootInstalledRuntimeFingerprint = resolveInstalledRuntimeClosureFingerprint({
-      directDependencyPackageRoot,
-      packageJson,
-      rootNodeModulesDir: path.join(repoRoot, "node_modules"),
-    });
+    const rootInstalledRuntimeFingerprint = runPluginPhase(
+      pluginId,
+      "installed runtime fingerprint",
+      () =>
+        resolveInstalledRuntimeClosureFingerprint({
+          directDependencyPackageRoot,
+          packageJson,
+          rootNodeModulesDir: path.join(repoRoot, "node_modules"),
+        }),
+    );
     const fingerprint = createRuntimeDepsFingerprint(packageJson, pruneConfig, {
       repoRoot,
       rootInstalledRuntimeFingerprint,
     });
     if (fs.existsSync(nodeModulesDir) && stamp?.fingerprint === fingerprint) {
+      runPluginPhase(pluginId, "reuse staged runtime deps", () => {});
       continue;
     }
     if (
-      stageInstalledRootRuntimeDeps({
-        directDependencyPackageRoot,
-        fingerprint,
-        cheapFingerprint,
-        packageJson,
-        pluginDir,
-        pruneConfig,
-        repoRoot,
-        stampPath,
-      })
-    ) {
-      continue;
-    }
-    try {
-      installPluginRuntimeDepsWithRetries({
-        attempts: installAttempts,
-        install: installPluginRuntimeDepsImpl,
-        installParams: {
+      runPluginPhase(pluginId, "stage installed root runtime deps", () =>
+        stageInstalledRootRuntimeDeps({
           directDependencyPackageRoot,
           fingerprint,
           cheapFingerprint,
           packageJson,
           pluginDir,
-          pluginId,
           pruneConfig,
           repoRoot,
           stampPath,
-        },
-      });
+        }),
+      )
+    ) {
+      continue;
+    }
+    try {
+      runPluginPhase(pluginId, "fallback install runtime deps", () =>
+        installPluginRuntimeDepsWithRetries({
+          attempts: installAttempts,
+          install: installPluginRuntimeDepsImpl,
+          installParams: {
+            directDependencyPackageRoot,
+            fingerprint,
+            cheapFingerprint,
+            packageJson,
+            pluginDir,
+            pluginId,
+            pruneConfig,
+            repoRoot,
+            stampPath,
+          },
+        }),
+      );
     } catch (error) {
       throw createRootRuntimeStagingError({ packageJson, pluginId, cause: error });
     }
