@@ -209,6 +209,18 @@ function isEmptyUserTextOnlyMessage(message: unknown): boolean {
   return (extractText(message)?.trim() ?? "") === "";
 }
 
+function isSystemOriginMessage(message: unknown): boolean {
+  if (!message || typeof message !== "object") {
+    return false;
+  }
+  const entry = message as Record<string, unknown>;
+  const provenance = entry.provenance;
+  if (!provenance || typeof provenance !== "object") {
+    return false;
+  }
+  return (provenance as { kind?: unknown }).kind === "internal_system";
+}
+
 function isAssistantHeartbeatAck(message: unknown): boolean {
   if (!message || typeof message !== "object") {
     return false;
@@ -227,7 +239,8 @@ function shouldHideHistoryMessage(message: unknown): boolean {
     isAssistantSilentReply(message) ||
     isAssistantHeartbeatAck(message) ||
     isSyntheticTranscriptRepairToolResult(message) ||
-    isEmptyUserTextOnlyMessage(message)
+    isEmptyUserTextOnlyMessage(message) ||
+    isSystemOriginMessage(message)
   );
 }
 

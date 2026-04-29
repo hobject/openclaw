@@ -984,6 +984,11 @@ describe("loadChatHistory", () => {
             },
           ],
         },
+        {
+          role: "user",
+          content: [{ type: "text", text: "source-tagged internal event" }],
+          provenance: { kind: "internal_system" },
+        },
         { role: "assistant", content: [{ type: "text", text: "visible answer" }] },
       ],
       thinkingLevel: "low",
