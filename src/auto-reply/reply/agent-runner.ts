@@ -1015,6 +1015,7 @@ export async function runReplyAgent(params: {
     isHeartbeat,
     shouldFollowup,
     queueMode: resolvedQueue.mode,
+    resetTriggered: resetTriggered === true,
   });
 
   const queuedRunFollowupTurn = createFollowupRunner({

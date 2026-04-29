@@ -47,4 +47,64 @@ describe("resolveActiveRunQueueAction", () => {
       ).toBe("enqueue-followup");
     }
   });
+
+  it("runs immediately for reset-triggered turns in steer mode (#74093)", () => {
+    expect(
+      resolveActiveRunQueueAction({
+        isActive: true,
+        isHeartbeat: false,
+        shouldFollowup: false,
+        queueMode: "steer",
+        resetTriggered: true,
+      }),
+    ).toBe("run-now");
+  });
+
+  it("runs immediately for reset-triggered turns in followup/collect mode", () => {
+    expect(
+      resolveActiveRunQueueAction({
+        isActive: true,
+        isHeartbeat: false,
+        shouldFollowup: true,
+        queueMode: "collect",
+        resetTriggered: true,
+      }),
+    ).toBe("run-now");
+  });
+
+  it("runs immediately for reset-triggered turns in steer-backlog mode", () => {
+    expect(
+      resolveActiveRunQueueAction({
+        isActive: true,
+        isHeartbeat: false,
+        shouldFollowup: true,
+        queueMode: "steer-backlog",
+        resetTriggered: true,
+      }),
+    ).toBe("run-now");
+  });
+
+  it("still drops heartbeats even when resetTriggered is true", () => {
+    expect(
+      resolveActiveRunQueueAction({
+        isActive: true,
+        isHeartbeat: true,
+        shouldFollowup: false,
+        queueMode: "steer",
+        resetTriggered: true,
+      }),
+    ).toBe("drop");
+  });
+
+  it("does not affect non-reset non-active runs", () => {
+    expect(
+      resolveActiveRunQueueAction({
+        isActive: false,
+        isHeartbeat: false,
+        shouldFollowup: false,
+        queueMode: "steer",
+        resetTriggered: true,
+      }),
+    ).toBe("run-now");
+  });
 });

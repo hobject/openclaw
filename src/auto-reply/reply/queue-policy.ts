@@ -7,12 +7,18 @@ export function resolveActiveRunQueueAction(params: {
   isHeartbeat: boolean;
   shouldFollowup: boolean;
   queueMode: QueueSettings["mode"];
+  resetTriggered?: boolean;
 }): ActiveRunQueueAction {
   if (!params.isActive) {
     return "run-now";
   }
   if (params.isHeartbeat) {
     return "drop";
+  }
+  // Reset-triggered turns (/new, /reset) must interrupt the active run
+  // immediately instead of being queued behind it (#74093).
+  if (params.resetTriggered) {
+    return "run-now";
   }
   if (params.shouldFollowup || params.queueMode === "steer" || params.queueMode === "queue") {
     return "enqueue-followup";
