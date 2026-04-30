@@ -1146,6 +1146,11 @@ export function renderChat(props: ChatProps) {
           ${ref((el) => el && adjustTextareaHeight(el as HTMLTextAreaElement))}
           .value=${props.draft}
           dir=${detectTextDirection(props.draft)}
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          inputmode="text"
           ?disabled=${!props.connected}
           @keydown=${handleKeyDown}
           @input=${handleInput}
