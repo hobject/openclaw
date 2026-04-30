@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import type {
   DocumentExtractedImage,
   DocumentExtractionRequest,
@@ -38,7 +40,11 @@ type PdfDocument = {
 };
 
 type PdfJsModule = {
-  getDocument(params: { data: Uint8Array; disableWorker?: boolean }): {
+  getDocument(params: {
+    data: Uint8Array;
+    disableWorker?: boolean;
+    standardFontDataUrl?: string;
+  }): {
     promise: Promise<PdfDocument>;
   };
 };
@@ -50,6 +56,32 @@ const MAX_RENDER_DIMENSION = 10_000;
 
 let canvasModulePromise: Promise<CanvasModule> | null = null;
 let pdfJsModulePromise: Promise<PdfJsModule> | null = null;
+// `null` = not resolved yet, `false` = resolution failed once, `string` = resolved path.
+let standardFontDataUrlCache: string | false | null = null;
+
+// pdf.js requires a filesystem path that ends in `/` (it throws
+// `Invalid factory url ... must include trailing slash` from
+// `getFactoryUrlProp`). Without it, any PDF that references the 14 standard
+// fonts (Helvetica, Times, Courier, Symbol, ZapfDingbats) yields empty text
+// plus a noisy `UnknownErrorException`. pdf.js silently rejects `file://`
+// URLs on Node, so we pass a plain path.
+function resolveStandardFontDataUrl(): string | undefined {
+  if (standardFontDataUrlCache === false) {
+    return undefined;
+  }
+  if (standardFontDataUrlCache !== null) {
+    return standardFontDataUrlCache;
+  }
+  try {
+    const requireFn = createRequire(import.meta.url);
+    const pkgPath = requireFn.resolve("pdfjs-dist/package.json");
+    standardFontDataUrlCache = `${join(dirname(pkgPath), "standard_fonts")}/`;
+    return standardFontDataUrlCache;
+  } catch {
+    standardFontDataUrlCache = false;
+    return undefined;
+  }
+}
 
 async function loadCanvasModule(): Promise<CanvasModule> {
   if (!canvasModulePromise) {
@@ -142,6 +174,7 @@ async function extractPdfContent(
   const pdf = await pdfJsModule.getDocument({
     data: new Uint8Array(request.buffer),
     disableWorker: true,
+    standardFontDataUrl: resolveStandardFontDataUrl(),
   }).promise;
 
   const effectivePages: number[] = request.pageNumbers
