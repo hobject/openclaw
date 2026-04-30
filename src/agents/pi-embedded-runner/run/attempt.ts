@@ -2484,7 +2484,7 @@ export async function runEmbeddedAttempt(
           }
           prePromptMessageCount = activeSession.messages.length;
 
-          const promptSubmission = resolveRuntimeContextPromptParts({
+          let promptSubmission = resolveRuntimeContextPromptParts({
             effectivePrompt,
             transcriptPrompt: effectiveTranscriptPrompt,
           });
@@ -2533,6 +2533,53 @@ export async function runEmbeddedAttempt(
             transport: effectiveAgentTransport,
             transcriptLeafId,
           });
+
+          // Secondary guard: even if messages.length > 0, verify they have actual content.
+          // Empty user messages (from an active-memory mid-rebuild race) pass the length
+          // check but contain no text, which still results in an empty API payload → 400.
+          const hasNonEmptyUserMsg = (activeSession.messages as readonly unknown[]).some((m) => {
+            if (!m) {
+              return false;
+            }
+            const msg = m as { role?: string; content?: string | unknown[] };
+            if (msg.role !== 'user') {
+              return false;
+            }
+            const c = msg.content;
+            if (typeof c === 'string') {
+              return c.trim().length > 0;
+            }
+            if (Array.isArray(c)) {
+              return c.some((p) => {
+                const part = p as { type?: string; text?: string };
+                if (part.type !== 'text') {
+                  return false;
+                }
+                const text = part.text;
+                return typeof text === 'string' && text.trim().length > 0;
+              });
+            }
+            return false;
+          });
+          if (
+            !skipPromptSubmission &&
+            (!promptSubmission.prompt || !promptSubmission.prompt.trim()) &&
+            imageResult.images.length === 0 &&
+            !hasNonEmptyUserMsg
+          ) {
+            // Replace the empty prompt with a safe greeting so the normal
+            // submission flow below dispatches something viable.
+            promptSubmission = {
+              ...promptSubmission,
+              prompt:
+                "A new session was started. Greet the user briefly in your configured persona and ask what they want to do.",
+            };
+            log.warn(
+              `[empty-prompt-guard] injected safe greeting for empty prompt race ` +
+                `runId=${params.runId} sessionId=${params.sessionId} trigger=${params.trigger} ` +
+                `provider=${params.provider}/${params.modelId}`,
+            );
+          }
 
           if (
             !skipPromptSubmission &&
