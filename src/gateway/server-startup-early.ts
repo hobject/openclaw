@@ -32,6 +32,7 @@ export async function startGatewayEarlyRuntime(params: {
   };
   nodeRegistry: Parameters<typeof setSkillsRemoteRegistry>[0];
   pluginRegistry?: PluginRegistry;
+  clients: Parameters<typeof startGatewayMaintenanceTimers>[0]["clients"];
   broadcast: Parameters<typeof startGatewayMaintenanceTimers>[0]["broadcast"];
   nodeSendToAllSubscribed: Parameters<
     typeof startGatewayMaintenanceTimers
@@ -108,6 +109,7 @@ export async function startGatewayEarlyRuntime(params: {
   const maintenance = params.minimalTestGateway
     ? null
     : startGatewayMaintenanceTimers({
+        clients: params.clients,
         broadcast: params.broadcast,
         nodeSendToAllSubscribed: params.nodeSendToAllSubscribed,
         getPresenceVersion: params.getPresenceVersion,

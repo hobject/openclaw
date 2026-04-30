@@ -857,6 +857,7 @@ export async function startGatewayServer(
         nodePresenceTimers,
         broadcast,
         tickInterval: runtimeState.tickInterval,
+        connectionPingInterval: runtimeState.connectionPingInterval,
         healthInterval: runtimeState.healthInterval,
         dedupeCleanup: runtimeState.dedupeCleanup,
         mediaCleanup: runtimeState.mediaCleanup,
@@ -897,6 +898,7 @@ export async function startGatewayServer(
         logDiscovery,
         nodeRegistry,
         pluginRegistry,
+        clients,
         broadcast,
         nodeSendToAllSubscribed,
         getPresenceVersion,
@@ -927,6 +929,7 @@ export async function startGatewayServer(
     runtimeState.skillsChangeUnsub = earlyRuntime.skillsChangeUnsub;
     if (earlyRuntime.maintenance) {
       runtimeState.tickInterval = earlyRuntime.maintenance.tickInterval;
+      runtimeState.connectionPingInterval = earlyRuntime.maintenance.connectionPingInterval;
       runtimeState.healthInterval = earlyRuntime.maintenance.healthInterval;
       runtimeState.dedupeCleanup = earlyRuntime.maintenance.dedupeCleanup;
       runtimeState.mediaCleanup = earlyRuntime.maintenance.mediaCleanup;

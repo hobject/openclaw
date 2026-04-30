@@ -35,10 +35,17 @@ export type PluginHealthSummary = {
   errors: PluginHealthErrorSummary[];
 };
 
+export type GatewayConnectionHealthSummary = {
+  connected: boolean;
+  rttMs: number | null;
+  lastHeartbeatAt: number | null;
+};
+
 export type HealthSummary = {
   ok: true;
   ts: number;
   durationMs: number;
+  connection?: GatewayConnectionHealthSummary;
   plugins?: PluginHealthSummary;
   channels: Record<string, ChannelHealthSummary>;
   channelOrder: string[];
