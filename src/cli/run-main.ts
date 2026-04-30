@@ -216,8 +216,10 @@ export function resolveMissingPluginCommandMessage(
   );
 }
 
+import { safeProcessCwd } from "./utils/cwd.js";
+
 function shouldLoadCliDotEnv(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (existsSync(path.join(process.cwd(), ".env"))) {
+  if (existsSync(path.join(safeProcessCwd(), ".env"))) {
     return true;
   }
   return existsSync(path.join(resolveStateDir(env), ".env"));

@@ -1,10 +1,11 @@
 import path from "node:path";
 import { resolveStateDir } from "../config/paths.js";
 import { loadGlobalRuntimeDotEnvFiles, loadWorkspaceDotEnvFile } from "../infra/dotenv.js";
+import { safeProcessCwd } from "./utils/cwd.js";
 
 export function loadCliDotEnv(opts?: { quiet?: boolean }) {
   const quiet = opts?.quiet ?? true;
-  const cwdEnvPath = path.join(process.cwd(), ".env");
+  const cwdEnvPath = path.join(safeProcessCwd(), ".env");
   loadWorkspaceDotEnvFile(cwdEnvPath, { quiet });
 
   // Then load the global fallback set without overriding any env vars that
