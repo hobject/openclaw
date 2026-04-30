@@ -4,19 +4,23 @@ import {
   createPluginRegistryFixture,
   registerTestPlugin,
 } from "openclaw/plugin-sdk/plugin-test-contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadSessionStore, updateSessionStore, type SessionEntry } from "../../config/sessions.js";
 import { APPROVALS_SCOPE, READ_SCOPE, WRITE_SCOPE } from "../../gateway/operator-scopes.js";
 import {
   validatePluginsUiDescriptorsParams,
   validateSessionsPluginPatchParams,
 } from "../../gateway/protocol/index.js";
+import { handleGatewayRequest } from "../../gateway/server-methods.js";
+import { pluginHostHookHandlers } from "../../gateway/server-methods/plugin-host-hooks.js";
+import type { GatewayClient, RespondFn } from "../../gateway/server-methods/types.js";
 import { buildGatewaySessionRow } from "../../gateway/session-utils.js";
 import { withTempConfig } from "../../gateway/test-temp-config.js";
-import { emitAgentEvent, resetAgentEventsForTest } from "../../infra/agent-events.js";
+import { emitAgentEvent, onAgentEvent, resetAgentEventsForTest } from "../../infra/agent-events.js";
 import { resolvePreferredOpenClawTmpDir } from "../../infra/tmp-openclaw-dir.js";
 import { executePluginCommand, validatePluginCommandDefinition } from "../commands.js";
 import { createHookRunner } from "../hooks.js";
+import { PLUGIN_HOST_CLEANUP_TIMEOUT_MS } from "../host-hook-cleanup-timeout.js";
 import {
   cleanupReplacedPluginHostRegistry,
   clearPluginOwnedSessionState,
@@ -26,6 +30,8 @@ import {
   clearPluginHostRuntimeState,
   getPluginRunContext,
   listPluginSessionSchedulerJobs,
+  PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS,
+  registerPluginSessionSchedulerJob,
   setPluginRunContext,
 } from "../host-hook-runtime.js";
 import {
@@ -35,6 +41,11 @@ import {
   projectPluginSessionExtensions,
   projectPluginSessionExtensionsSync,
 } from "../host-hook-state.js";
+import {
+  emitPluginAgentEvent,
+  schedulePluginSessionTurn,
+  sendPluginSessionAttachment,
+} from "../host-hook-workflow.js";
 import { buildPluginAgentTurnPrepareContext, isPluginJsonValue } from "../host-hooks.js";
 import { createEmptyPluginRegistry } from "../registry-empty.js";
 import { createPluginRegistry } from "../registry.js";
@@ -42,12 +53,63 @@ import { setActivePluginRegistry } from "../runtime.js";
 import type { PluginRuntime } from "../runtime/types.js";
 import { createPluginRecord } from "../status.test-helpers.js";
 import { runTrustedToolPolicies } from "../trusted-tool-policy.js";
+import type { OpenClawPluginApi } from "../types.js";
 import { registerHostHookFixture, registerTrustedHostHookFixture } from "./host-hook-fixture.js";
 
 async function waitForPluginEventHandlers(): Promise<void> {
   await new Promise<void>((resolve) => {
     setTimeout(resolve, 0);
   });
+}
+
+async function callPluginSessionActionForTest(params: {
+  body: Record<string, unknown>;
+  scopes?: string[];
+}): Promise<{ ok: boolean; payload?: unknown; error?: unknown }> {
+  let response: { ok: boolean; payload?: unknown; error?: unknown } | undefined;
+  const respond: RespondFn = (ok, payload, error) => {
+    response = { ok, payload, error };
+  };
+  await pluginHostHookHandlers["plugins.sessionAction"]({
+    req: { id: "test", type: "req", method: "plugins.sessionAction", params: params.body },
+    params: params.body,
+    client: {
+      connId: "test-client",
+      connect: { scopes: params.scopes ?? [WRITE_SCOPE] },
+    } as GatewayClient,
+    isWebchatConnect: () => false,
+    respond,
+    context: {} as never,
+  });
+  return response ?? { ok: false, error: new Error("handler did not respond") };
+}
+
+async function callPluginSessionActionThroughGatewayForTest(params: {
+  body: Record<string, unknown>;
+  scopes?: string[];
+}): Promise<{ ok: boolean; payload?: unknown; error?: unknown }> {
+  let response: { ok: boolean; payload?: unknown; error?: unknown } | undefined;
+  const respond: RespondFn = (ok, payload, error) => {
+    response = { ok, payload, error };
+  };
+  await handleGatewayRequest({
+    req: { id: "test", type: "req", method: "plugins.sessionAction", params: params.body },
+    respond,
+    client: {
+      connId: "test-client",
+      connect: {
+        role: "operator",
+        scopes: params.scopes ?? [],
+      },
+    } as GatewayClient,
+    isWebchatConnect: () => false,
+    context: {
+      logGateway: {
+        warn() {},
+      },
+    } as unknown as Parameters<typeof handleGatewayRequest>[0]["context"],
+  });
+  return response ?? { ok: false, error: new Error("handler did not respond") };
 }
 
 describe("host-hook fixture plugin contract", () => {
@@ -83,6 +145,10 @@ describe("host-hook fixture plugin contract", () => {
       "agent_turn_prepare",
       "heartbeat_prompt_contribution",
     ]);
+  });
+
+  it("initializes all host-hook registry arrays on empty registries", () => {
+    expect(createEmptyPluginRegistry().sessionActions).toEqual([]);
   });
 
   it("rejects external plugins from trusted policy and reserved command ownership", () => {
@@ -218,6 +284,71 @@ describe("host-hook fixture plugin contract", () => {
     ).resolves.toEqual({
       block: true,
       blockReason: "blocked by later policy",
+    });
+  });
+
+  it("attributes trusted policy approval requests to the owning plugin", async () => {
+    const registry = createEmptyPluginRegistry();
+    registry.trustedToolPolicies = [
+      {
+        pluginId: "trusted-approver",
+        pluginName: "Trusted Approver",
+        source: "test",
+        policy: {
+          id: "approval",
+          description: "approval",
+          evaluate: () => ({
+            requireApproval: {
+              title: "Review",
+              description: "Review the call",
+            },
+          }),
+        },
+      },
+    ];
+    setActivePluginRegistry(registry);
+
+    await expect(
+      runTrustedToolPolicies({ toolName: "exec", params: {} }, { toolName: "exec" }),
+    ).resolves.toEqual({
+      requireApproval: {
+        pluginId: "trusted-approver",
+        title: "Review",
+        description: "Review the call",
+      },
+    });
+  });
+
+  it("prevents trusted policy approval requests from spoofing another plugin id", async () => {
+    const registry = createEmptyPluginRegistry();
+    registry.trustedToolPolicies = [
+      {
+        pluginId: "trusted-approver",
+        pluginName: "Trusted Approver",
+        source: "test",
+        policy: {
+          id: "approval",
+          description: "approval",
+          evaluate: () => ({
+            requireApproval: {
+              pluginId: "spoofed-plugin",
+              title: "Review",
+              description: "Review the call",
+            },
+          }),
+        },
+      },
+    ];
+    setActivePluginRegistry(registry);
+
+    await expect(
+      runTrustedToolPolicies({ toolName: "exec", params: {} }, { toolName: "exec" }),
+    ).resolves.toEqual({
+      requireApproval: {
+        pluginId: "trusted-approver",
+        title: "Review",
+        description: "Review the call",
+      },
     });
   });
 
@@ -504,6 +635,16 @@ describe("host-hook fixture plugin contract", () => {
           streams: { length: 1, 0: "tool" } as never,
           handle: () => undefined,
         });
+        api.registerSessionAction({
+          id: "bad-schema-shape",
+          schema: "not-an-object" as never,
+          handler: () => ({ ok: true }),
+        });
+        api.registerSessionAction({
+          id: "bad-schema-compile",
+          schema: { type: "not-a-json-schema-type" } as never,
+          handler: () => ({ ok: true }),
+        });
         api.registerSessionSchedulerJob({
           id: "bad-scheduler-cleanup",
           sessionKey: "agent:main:main",
@@ -515,6 +656,7 @@ describe("host-hook fixture plugin contract", () => {
 
     expect(registry.registry.runtimeLifecycles ?? []).toHaveLength(1);
     expect(registry.registry.agentEventSubscriptions ?? []).toHaveLength(1);
+    expect(registry.registry.sessionActions ?? []).toHaveLength(0);
     expect(registry.registry.diagnostics).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -539,10 +681,503 @@ describe("host-hook fixture plugin contract", () => {
         }),
         expect.objectContaining({
           pluginId: "duplicate-host-hook-fixture",
+          message: "session action schema must be a JSON schema object: bad-schema-shape",
+        }),
+        expect.objectContaining({
+          pluginId: "duplicate-host-hook-fixture",
+          message: expect.stringContaining(
+            "session action schema is not valid JSON Schema: bad-schema-compile",
+          ),
+        }),
+        expect.objectContaining({
+          pluginId: "duplicate-host-hook-fixture",
           message: "session scheduler job cleanup must be a function: bad-scheduler-cleanup",
         }),
       ]),
     );
+  });
+
+  it("validates plugin session action results before returning gateway payloads", async () => {
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "session-action-validation-fixture",
+        name: "Session Action Validation Fixture",
+      }),
+      register(api) {
+        api.registerSessionAction({
+          id: "bad-data",
+          handler: () => ({ data: 1n as never }),
+        });
+        api.registerSessionAction({
+          id: "bad-reply",
+          handler: () => ({ reply: { text: "ok", extra: () => undefined } as never }),
+        });
+        api.registerSessionAction({
+          id: "primitive-result",
+          handler: () => "not-an-object" as never,
+        });
+        api.registerSessionAction({
+          id: "typed-error",
+          handler: () => ({
+            ok: false,
+            error: "needs operator input",
+            code: "needs_input",
+            details: { field: "version" },
+          }),
+        });
+        api.registerSessionAction({
+          id: "bad-ok",
+          handler: () =>
+            ({
+              ok: "false",
+              error: "must not masquerade as success",
+            }) as never,
+        });
+        api.registerSessionAction({
+          id: "error-shaped-success",
+          handler: () =>
+            ({
+              error: "must declare ok false",
+            }) as never,
+        });
+        api.registerSessionAction({
+          id: "bad-error-details",
+          handler: () => ({
+            ok: false,
+            error: "bad details",
+            details: { value: 1n } as never,
+          }),
+        });
+        api.registerSessionAction({
+          id: "bad-continue-agent",
+          handler: () => ({ continueAgent: "yes" as never }),
+        });
+        api.registerSessionAction({
+          id: "throws-secret",
+          handler: () => {
+            throw new Error("secret-token-123");
+          },
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "bad-data",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action result must be JSON-compatible",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "bad-reply",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action reply must be JSON-compatible",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "primitive-result",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action result must be an object",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "typed-error",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      payload: {
+        ok: false,
+        error: "needs operator input",
+        details: {
+          field: "version",
+        },
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "bad-ok",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action ok must be a boolean",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "error-shaped-success",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action failure fields require ok=false",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "bad-error-details",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action error details must be JSON-compatible",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "bad-continue-agent",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugin session action continueAgent must be a boolean",
+      },
+    });
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "session-action-validation-fixture",
+          actionId: "throws-secret",
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "UNAVAILABLE",
+        message: "plugin session action failed",
+      },
+    });
+  });
+
+  it("validates session action payloads against registered schemas before dispatch", async () => {
+    const handlerCalls: unknown[] = [];
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "schema-action-fixture",
+        name: "Schema Action Fixture",
+      }),
+      register(api) {
+        api.registerSessionAction({
+          id: "approve",
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            required: ["version"],
+            properties: {
+              version: { type: "string" },
+            },
+          },
+          handler: ({ payload }) => {
+            handlerCalls.push(payload);
+            return { ok: true, data: { accepted: true } };
+          },
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+
+    const rejected = await callPluginSessionActionForTest({
+      body: {
+        pluginId: "schema-action-fixture",
+        actionId: "approve",
+        payload: { version: 1 },
+      },
+    });
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toMatchObject({
+      code: "INVALID_REQUEST",
+    });
+    expect(String((rejected.error as { message?: unknown } | undefined)?.message)).toContain(
+      "plugin session action payload does not match schema",
+    );
+    expect(handlerCalls).toEqual([]);
+
+    await expect(
+      callPluginSessionActionForTest({
+        body: {
+          pluginId: "schema-action-fixture",
+          actionId: "approve",
+          payload: { version: "2026.04.28" },
+        },
+      }),
+    ).resolves.toMatchObject({
+      ok: true,
+      payload: {
+        ok: true,
+        result: { accepted: true },
+      },
+    });
+    expect(handlerCalls).toEqual([{ version: "2026.04.28" }]);
+  });
+
+  it("authorizes approval-scoped session actions through the real gateway handler path", async () => {
+    const handlerCalls: unknown[] = [];
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "approval-action-fixture",
+        name: "Approval Action Fixture",
+      }),
+      register(api) {
+        api.registerSessionAction({
+          id: "approve",
+          requiredScopes: [APPROVALS_SCOPE],
+          handler: ({ client, sessionKey }) => {
+            handlerCalls.push({ scopes: client?.scopes ?? [], sessionKey });
+            return {
+              data: { approved: true, ...(sessionKey ? { sessionKey } : {}) },
+              continueAgent: true,
+            };
+          },
+        });
+        api.registerSessionAction({
+          id: "view",
+          requiredScopes: [READ_SCOPE],
+          handler: ({ client }) => {
+            handlerCalls.push({ scopes: client?.scopes ?? [], action: "view" });
+            return { data: { visible: true }, continueAgent: false };
+          },
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "approval-action-fixture",
+          actionId: "approve",
+        },
+        scopes: [APPROVALS_SCOPE],
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      payload: { ok: true, result: { approved: true }, continueAgent: true },
+      error: undefined,
+    });
+    expect(handlerCalls).toEqual([{ scopes: [APPROVALS_SCOPE], sessionKey: undefined }]);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "approval-action-fixture",
+          actionId: "approve",
+          sessionKey: " agent:main:main ",
+        },
+        scopes: [APPROVALS_SCOPE],
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      payload: {
+        ok: true,
+        result: { approved: true, sessionKey: "agent:main:main" },
+        continueAgent: true,
+      },
+      error: undefined,
+    });
+    expect(handlerCalls).toEqual([
+      { scopes: [APPROVALS_SCOPE], sessionKey: undefined },
+      { scopes: [APPROVALS_SCOPE], sessionKey: "agent:main:main" },
+    ]);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "approval-action-fixture",
+          actionId: "view",
+        },
+        scopes: [READ_SCOPE],
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      payload: { ok: true, result: { visible: true }, continueAgent: false },
+      error: undefined,
+    });
+    expect(handlerCalls).toEqual([
+      { scopes: [APPROVALS_SCOPE], sessionKey: undefined },
+      { scopes: [APPROVALS_SCOPE], sessionKey: "agent:main:main" },
+      { scopes: [READ_SCOPE], action: "view" },
+    ]);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "approval-action-fixture",
+          actionId: "view",
+        },
+        scopes: [WRITE_SCOPE],
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      payload: { ok: true, result: { visible: true }, continueAgent: false },
+      error: undefined,
+    });
+    expect(handlerCalls).toEqual([
+      { scopes: [APPROVALS_SCOPE], sessionKey: undefined },
+      { scopes: [APPROVALS_SCOPE], sessionKey: "agent:main:main" },
+      { scopes: [READ_SCOPE], action: "view" },
+      { scopes: [WRITE_SCOPE], action: "view" },
+    ]);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "   ",
+          actionId: "approve",
+        },
+        scopes: [APPROVALS_SCOPE],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: "plugins.sessionAction pluginId and actionId must be non-empty",
+      },
+    });
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "approval-action-fixture",
+          actionId: "approve",
+        },
+        scopes: [READ_SCOPE],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_REQUEST",
+        message: `plugin session action requires gateway scope: ${APPROVALS_SCOPE}`,
+      },
+    });
+    expect(handlerCalls).toHaveLength(4);
+  });
+
+  it("does not dispatch session actions for plugins that are not loaded", async () => {
+    const handler = vi.fn(() => ({ data: { stale: true } }));
+    const registry = createEmptyPluginRegistry();
+    registry.sessionActions = [
+      {
+        pluginId: "failed-action-plugin",
+        pluginName: "Failed Action Plugin",
+        source: "test",
+        action: {
+          id: "stale",
+          requiredScopes: [READ_SCOPE],
+          handler,
+        },
+      },
+    ];
+    registry.plugins = [
+      createPluginRecord({
+        id: "failed-action-plugin",
+        name: "Failed Action Plugin",
+        status: "error",
+      }),
+    ];
+    setActivePluginRegistry(registry);
+
+    await expect(
+      callPluginSessionActionThroughGatewayForTest({
+        body: {
+          pluginId: "failed-action-plugin",
+          actionId: "stale",
+        },
+        scopes: [READ_SCOPE],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: {
+        code: "UNAVAILABLE",
+        message: "unknown plugin session action: failed-action-plugin/stale",
+      },
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("blocks external workflow side effects from stale plugin API closures", async () => {
+    const { config, registry } = createPluginRegistryFixture();
+    let capturedApi: OpenClawPluginApi | undefined;
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "stale-workflow-plugin",
+        name: "Stale Workflow Plugin",
+        origin: "bundled",
+      }),
+      register(api) {
+        capturedApi = api;
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+    setActivePluginRegistry(createEmptyPluginRegistry());
+
+    expect(
+      capturedApi?.emitAgentEvent({
+        runId: "stale-run",
+        stream: "plugin.stale",
+        data: { stale: true },
+      }),
+    ).toEqual({ emitted: false, reason: "plugin is not loaded" });
+    await expect(
+      capturedApi?.sendSessionAttachment({
+        sessionKey: "agent:main:main",
+        files: [{ path: "/tmp/not-sent.txt" }],
+      }),
+    ).resolves.toEqual({ ok: false, error: "plugin is not loaded" });
   });
 
   it("defensively ignores promise-like session projections from untyped plugins", async () => {
@@ -884,6 +1519,18 @@ describe("host-hook fixture plugin contract", () => {
         },
       }),
     ).resolves.toEqual({ enqueued: false, id: "", sessionKey: "agent:main:main" });
+
+    await expect(
+      enqueuePluginNextTurnInjection({
+        cfg: {},
+        pluginId: "approval-fixture",
+        injection: {
+          sessionKey: "agent:main:main",
+          text: "invalid priority",
+          priority: Number.POSITIVE_INFINITY,
+        },
+      }),
+    ).resolves.toEqual({ enqueued: false, id: "", sessionKey: "agent:main:main" });
   });
 
   it("reports duplicate next-turn injections as not newly enqueued", async () => {
@@ -952,6 +1599,162 @@ describe("host-hook fixture plugin contract", () => {
       }
       await fs.rm(stateDir, { recursive: true, force: true });
     }
+  });
+
+  it("uses registry-scoped config when the plugin API enqueues next-turn injections", async () => {
+    const stateDir = await fs.mkdtemp(
+      path.join(resolvePreferredOpenClawTmpDir(), "openclaw-host-hooks-registry-cfg-"),
+    );
+    const storePath = path.join(stateDir, "sessions.json");
+    const tempConfig = {
+      session: { store: storePath },
+    };
+    try {
+      await updateSessionStore(storePath, (store) => {
+        store["agent:main:main"] = {
+          sessionId: "session-1",
+          updatedAt: Date.now(),
+        };
+        return undefined;
+      });
+      const { config, registry } = createPluginRegistryFixture(tempConfig);
+      const enqueues: Array<Promise<unknown>> = [];
+      registerTestPlugin({
+        registry,
+        config,
+        record: createPluginRecord({
+          id: "registry-cfg-injection-fixture",
+          name: "Registry Config Injection Fixture",
+        }),
+        register(api) {
+          enqueues.push(
+            api.enqueueNextTurnInjection({
+              sessionKey: "agent:main:main",
+              text: "registry scoped injection",
+            }),
+          );
+        },
+      });
+
+      await expect(enqueues[0]).resolves.toMatchObject({
+        enqueued: true,
+        sessionKey: "agent:main:main",
+      });
+      const stored = loadSessionStore(storePath, { skipCache: true });
+      expect(
+        stored["agent:main:main"]?.pluginNextTurnInjections?.["registry-cfg-injection-fixture"]?.[0]
+          ?.text,
+      ).toBe("registry scoped injection");
+    } finally {
+      await fs.rm(stateDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps workflow delivery and scheduling failures non-fatal", async () => {
+    await expect(
+      sendPluginSessionAttachment({
+        origin: "workspace",
+        sessionKey: "agent:main:main",
+        files: [{ path: "/tmp/secret.txt" }],
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: "session attachments are restricted to bundled plugins",
+    });
+
+    await expect(
+      sendPluginSessionAttachment({
+        origin: "bundled",
+        sessionKey: "agent:main:main",
+        files: Array.from({ length: 11 }, () => ({ path: "/tmp/secret.txt" })),
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: "at most 10 attachment files are allowed",
+    });
+
+    await expect(
+      sendPluginSessionAttachment({
+        origin: "bundled",
+        sessionKey: "agent:main:main",
+        files: [null as never],
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: "attachment file entry must be an object",
+    });
+
+    const attachmentDir = await fs.mkdtemp(
+      path.join(resolvePreferredOpenClawTmpDir(), "openclaw-host-hooks-attachments-"),
+    );
+    try {
+      const first = path.join(attachmentDir, "first.txt");
+      const second = path.join(attachmentDir, "second.txt");
+      await fs.writeFile(first, "123", "utf8");
+      await fs.writeFile(second, "456", "utf8");
+      await expect(
+        sendPluginSessionAttachment({
+          origin: "bundled",
+          sessionKey: "agent:main:main",
+          files: [{ path: first }, { path: second }],
+          maxBytes: 5,
+        }),
+      ).resolves.toEqual({
+        ok: false,
+        error: "attachment files exceed 5 bytes total",
+      });
+    } finally {
+      await fs.rm(attachmentDir, { recursive: true, force: true });
+    }
+
+    await expect(
+      schedulePluginSessionTurn({
+        pluginId: "scheduler-fixture",
+        origin: "workspace",
+        schedule: {
+          sessionKey: "agent:main:main",
+          message: "wake",
+          delayMs: 1000,
+        },
+      }),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      schedulePluginSessionTurn({
+        pluginId: "scheduler-fixture",
+        origin: "bundled",
+        schedule: {
+          sessionKey: "agent:main:main",
+          message: "wake",
+          delayMs: Number.MAX_VALUE,
+        },
+      }),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      schedulePluginSessionTurn({
+        pluginId: "scheduler-fixture",
+        origin: "bundled",
+        schedule: {
+          sessionKey: "agent:main:main",
+          message: "wake",
+          at: "not-a-date",
+        },
+      }),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      schedulePluginSessionTurn({
+        pluginId: "scheduler-fixture",
+        origin: "bundled",
+        schedule: {
+          sessionKey: "agent:main:main",
+          message: "wake",
+          delayMs: 1_000,
+          deliveryMode: "webhook" as never,
+        },
+      }),
+    ).resolves.toBeUndefined();
   });
 
   it("suppresses stale next-turn injections from plugins that are no longer loaded", async () => {
@@ -1115,6 +1918,14 @@ describe("host-hook fixture plugin contract", () => {
                     placement: "append_context",
                     createdAt: 2,
                   },
+                  {
+                    id: "bad-priority",
+                    pluginId: "injector-b",
+                    text: "bad priority",
+                    placement: "append_context",
+                    priority: "high",
+                    createdAt: 2,
+                  } as never,
                 ],
               },
             };
@@ -1327,6 +2138,88 @@ describe("host-hook fixture plugin contract", () => {
     ).toBeUndefined();
   });
 
+  it("blocks plugin attempts to emit host lifecycle events so plugins cannot close run context", async () => {
+    expect(
+      setPluginRunContext({
+        pluginId: "workflow-emitter",
+        patch: { runId: "run-plugin-terminal", namespace: "state", value: { ok: true } },
+      }),
+    ).toBe(true);
+
+    expect(
+      emitPluginAgentEvent({
+        pluginId: "workflow-emitter",
+        pluginName: "Workflow Emitter",
+        event: {
+          runId: "run-plugin-terminal",
+          stream: "lifecycle",
+          data: { phase: "end", note: "plugin workflow finished" },
+        },
+      }),
+    ).toEqual({
+      emitted: false,
+      reason: "plugin-emitted streams must use plugin.* namespace: lifecycle",
+    });
+    await waitForPluginEventHandlers();
+
+    expect(
+      getPluginRunContext({
+        pluginId: "workflow-emitter",
+        get: { runId: "run-plugin-terminal", namespace: "state" },
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it("requires plugin-owned streams for plugin-emitted agent events", () => {
+    for (const stream of ["tool", "assistant", "error", "approval", "item", "plan"] as const) {
+      expect(
+        emitPluginAgentEvent({
+          pluginId: "workflow-emitter",
+          pluginName: "Workflow Emitter",
+          event: {
+            runId: `run-${stream}`,
+            stream,
+            data: { phase: "plugin-update" },
+          },
+        }),
+      ).toEqual({
+        emitted: false,
+        reason: `plugin-emitted streams must use plugin.* namespace: ${stream}`,
+      });
+    }
+
+    const events: Array<{ stream: string; data: Record<string, unknown> }> = [];
+    const unsubscribe = onAgentEvent((event) => {
+      events.push({ stream: event.stream, data: event.data });
+    });
+    try {
+      expect(
+        emitPluginAgentEvent({
+          pluginId: "workflow-emitter",
+          pluginName: "Workflow Emitter",
+          event: {
+            runId: "run-plugin-event",
+            stream: "plugin.approval",
+            data: { phase: "plugin-update" },
+          },
+        }),
+      ).toEqual({ emitted: true, stream: "plugin.approval" });
+    } finally {
+      unsubscribe();
+    }
+
+    expect(events).toEqual([
+      {
+        stream: "plugin.approval",
+        data: {
+          phase: "plugin-update",
+          pluginId: "workflow-emitter",
+          pluginName: "Workflow Emitter",
+        },
+      },
+    ]);
+  });
+
   it("does not let delayed non-terminal subscriptions resurrect closed run context", async () => {
     let releaseToolHandler: (() => void) | undefined;
     const { config, registry } = createPluginRegistryFixture();
@@ -1506,6 +2399,68 @@ describe("host-hook fixture plugin contract", () => {
         get: { runId: "run-async-terminal", namespace: "seen" },
       }),
     ).toBeUndefined();
+  });
+
+  it("bounds terminal event wait before clearing run context", async () => {
+    vi.useFakeTimers();
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "hung-terminal-subscription",
+        name: "Hung Terminal Subscription",
+      }),
+      register(api) {
+        api.registerAgentEventSubscription({
+          id: "hung",
+          streams: ["tool", "lifecycle"],
+          async handle(event, ctx) {
+            if (event.stream === "tool") {
+              ctx.setRunContext("seen", { runId: event.runId });
+              return;
+            }
+            if (event.data?.phase === "end") {
+              await new Promise<void>(() => {});
+            }
+          },
+        });
+      },
+    });
+    setActivePluginRegistry(registry.registry);
+
+    try {
+      emitAgentEvent({
+        runId: "run-hung-terminal",
+        stream: "tool",
+        data: { name: "approval_fixture_tool" },
+      });
+      await Promise.resolve();
+
+      emitAgentEvent({
+        runId: "run-hung-terminal",
+        stream: "lifecycle",
+        data: { phase: "end" },
+      });
+      await Promise.resolve();
+
+      expect(
+        getPluginRunContext({
+          pluginId: "hung-terminal-subscription",
+          get: { runId: "run-hung-terminal", namespace: "seen" },
+        }),
+      ).toEqual({ runId: "run-hung-terminal" });
+
+      await vi.advanceTimersByTimeAsync(PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS);
+      expect(
+        getPluginRunContext({
+          pluginId: "hung-terminal-subscription",
+          get: { runId: "run-hung-terminal", namespace: "seen" },
+        }),
+      ).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("covers the non-Plan plugin archetypes promised by the host-hook fixture", () => {
@@ -1742,6 +2697,88 @@ describe("host-hook fixture plugin contract", () => {
     ]);
   });
 
+  it("cleans runtime-only scheduler jobs when registry-backed cleanup runs", async () => {
+    const cleanupEvents: string[] = [];
+    const registry = createEmptyPluginRegistry();
+    registry.plugins.push(
+      createPluginRecord({
+        id: "runtime-scheduler-fixture",
+        name: "Runtime Scheduler Fixture",
+        status: "loaded",
+      }),
+    );
+    registry.sessionSchedulerJobs = [];
+    registerPluginSessionSchedulerJob({
+      pluginId: "runtime-scheduler-fixture",
+      pluginName: "Runtime Scheduler Fixture",
+      job: {
+        id: "scheduled-turn",
+        sessionKey: "agent:main:main",
+        kind: "session-turn",
+        cleanup: ({ reason, jobId }) => {
+          cleanupEvents.push(`${reason}:${jobId}`);
+        },
+      },
+    });
+
+    await expect(
+      runPluginHostCleanup({
+        registry,
+        pluginId: "runtime-scheduler-fixture",
+        reason: "disable",
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+    expect(cleanupEvents).toEqual(["disable:scheduled-turn"]);
+    expect(listPluginSessionSchedulerJobs("runtime-scheduler-fixture")).toEqual([]);
+  });
+
+  it("does not skip runtime-only scheduler jobs with ids reused by another plugin", async () => {
+    const cleanupEvents: string[] = [];
+    const { config, registry } = createPluginRegistryFixture();
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "registry-scheduler-owner",
+        name: "Registry Scheduler Owner",
+      }),
+      register(api) {
+        api.registerSessionSchedulerJob({
+          id: "daily",
+          sessionKey: "agent:main:main",
+          kind: "monitor",
+          cleanup: ({ reason, jobId }) => {
+            cleanupEvents.push(`registry:${reason}:${jobId}`);
+          },
+        });
+      },
+    });
+    registerPluginSessionSchedulerJob({
+      pluginId: "runtime-scheduler-owner",
+      pluginName: "Runtime Scheduler Owner",
+      job: {
+        id: "daily",
+        sessionKey: "agent:main:main",
+        kind: "session-turn",
+        cleanup: ({ reason, jobId }) => {
+          cleanupEvents.push(`runtime:${reason}:${jobId}`);
+        },
+      },
+    });
+
+    await expect(
+      runPluginHostCleanup({
+        cfg: config,
+        registry: registry.registry,
+        reason: "reset",
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+
+    expect(cleanupEvents.toSorted()).toEqual(["registry:reset:daily", "runtime:reset:daily"]);
+    expect(listPluginSessionSchedulerJobs("registry-scheduler-owner")).toEqual([]);
+    expect(listPluginSessionSchedulerJobs("runtime-scheduler-owner")).toEqual([]);
+  });
+
   it("preserves restarted scheduler jobs while cleaning the replaced registry", async () => {
     const cleanupEvents: string[] = [];
     const previous = createEmptyPluginRegistry();
@@ -1821,6 +2858,56 @@ describe("host-hook fixture plugin contract", () => {
         pluginId: "restart-fixture",
         sessionKey: "agent:main:main",
         kind: "monitor",
+      },
+    ]);
+  });
+
+  it("preserves runtime-only scheduler jobs when a plugin restarts", async () => {
+    const cleanupEvents: string[] = [];
+    const previous = createEmptyPluginRegistry();
+    previous.plugins.push(
+      createPluginRecord({
+        id: "runtime-restart-fixture",
+        name: "Runtime Restart Fixture",
+        status: "loaded",
+      }),
+    );
+    const next = createEmptyPluginRegistry();
+    next.plugins.push(
+      createPluginRecord({
+        id: "runtime-restart-fixture",
+        name: "Runtime Restart Fixture",
+        status: "loaded",
+      }),
+    );
+    registerPluginSessionSchedulerJob({
+      pluginId: "runtime-restart-fixture",
+      pluginName: "Runtime Restart Fixture",
+      job: {
+        id: "scheduled-turn",
+        sessionKey: "agent:main:main",
+        kind: "session-turn",
+        cleanup: ({ reason, jobId }) => {
+          cleanupEvents.push(`${reason}:${jobId}`);
+        },
+      },
+    });
+
+    await expect(
+      cleanupReplacedPluginHostRegistry({
+        cfg: createPluginRegistryFixture().config,
+        previousRegistry: previous,
+        nextRegistry: next,
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+
+    expect(cleanupEvents).toEqual([]);
+    expect(listPluginSessionSchedulerJobs("runtime-restart-fixture")).toEqual([
+      {
+        id: "scheduled-turn",
+        pluginId: "runtime-restart-fixture",
+        sessionKey: "agent:main:main",
+        kind: "session-turn",
       },
     ]);
   });
@@ -1943,6 +3030,105 @@ describe("host-hook fixture plugin contract", () => {
       }),
     ]);
     expect(listPluginSessionSchedulerJobs("snapshot-fixture")).toEqual([]);
+  });
+
+  it("does not schedule real session turns during non-activating registry loads", async () => {
+    const registry = createPluginRegistry({
+      logger: {
+        info() {},
+        warn() {},
+        error() {},
+        debug() {},
+      },
+      runtime: {} as PluginRuntime,
+      activateGlobalSideEffects: false,
+    });
+    const config = {};
+    let handle:
+      | {
+          id: string;
+          pluginId: string;
+          sessionKey: string;
+          kind: string;
+        }
+      | undefined;
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "snapshot-scheduler-fixture",
+        name: "Snapshot Scheduler Fixture",
+      }),
+      register(api) {
+        void api
+          .scheduleSessionTurn({
+            sessionKey: "agent:main:main",
+            message: "wake up",
+            delayMs: 1_000,
+          })
+          .then((result) => {
+            handle = result;
+          });
+      },
+    });
+    await Promise.resolve();
+
+    expect(handle).toBeUndefined();
+    expect(listPluginSessionSchedulerJobs("snapshot-scheduler-fixture")).toEqual([]);
+  });
+
+  it("does not emit runtime events or send attachments during non-activating registry loads", async () => {
+    const registry = createPluginRegistry({
+      logger: {
+        info() {},
+        warn() {},
+        error() {},
+        debug() {},
+      },
+      runtime: {} as PluginRuntime,
+      activateGlobalSideEffects: false,
+    });
+    const config = {};
+    let eventResult:
+      | {
+          emitted: boolean;
+          reason?: string;
+          stream?: string;
+        }
+      | undefined;
+    let attachmentResult:
+      | {
+          ok: boolean;
+          error?: string;
+        }
+      | undefined;
+    registerTestPlugin({
+      registry,
+      config,
+      record: createPluginRecord({
+        id: "snapshot-side-effect-fixture",
+        name: "Snapshot Side Effect Fixture",
+      }),
+      register(api) {
+        eventResult = api.emitAgentEvent({
+          runId: "run-snapshot",
+          stream: "assistant",
+          data: { text: "snapshot" },
+        });
+        void api
+          .sendSessionAttachment({
+            sessionKey: "agent:main:main",
+            files: [{ path: "/tmp/should-not-be-read.txt" }],
+          })
+          .then((result) => {
+            attachmentResult = result;
+          });
+      },
+    });
+    await Promise.resolve();
+
+    expect(eventResult).toEqual({ emitted: false, reason: "global side effects disabled" });
+    expect(attachmentResult).toEqual({ ok: false, error: "global side effects disabled" });
   });
 
   it("removes persistent plugin-owned session state and pending injections during cleanup", async () => {
@@ -2103,6 +3289,104 @@ describe("host-hook fixture plugin contract", () => {
         get: { runId: "run-b", namespace: "state" },
       }),
     ).toEqual({ keep: "b" });
+  });
+
+  it("preserves plugin run context during restart cleanup", async () => {
+    const registry = createEmptyPluginRegistry();
+    expect(
+      setPluginRunContext({
+        pluginId: "restart-context-plugin",
+        patch: { runId: "run-restart", namespace: "state", value: { keep: true } },
+      }),
+    ).toBe(true);
+
+    await expect(
+      runPluginHostCleanup({
+        registry,
+        pluginId: "restart-context-plugin",
+        reason: "restart",
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+    expect(
+      getPluginRunContext({
+        pluginId: "restart-context-plugin",
+        get: { runId: "run-restart", namespace: "state" },
+      }),
+    ).toEqual({ keep: true });
+
+    await expect(
+      runPluginHostCleanup({
+        registry,
+        pluginId: "restart-context-plugin",
+        reason: "disable",
+      }),
+    ).resolves.toMatchObject({ failures: [] });
+    expect(
+      getPluginRunContext({
+        pluginId: "restart-context-plugin",
+        get: { runId: "run-restart", namespace: "state" },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("bounds plugin cleanup callbacks so reset and delete paths keep moving", async () => {
+    vi.useFakeTimers();
+    try {
+      const { config, registry } = createPluginRegistryFixture();
+      registerTestPlugin({
+        registry,
+        config,
+        record: createPluginRecord({
+          id: "hanging-cleanup-fixture",
+          name: "Hanging Cleanup Fixture",
+        }),
+        register(api) {
+          api.registerSessionExtension({
+            namespace: "state",
+            description: "hangs during cleanup",
+            cleanup: () => new Promise(() => undefined),
+          });
+          api.registerRuntimeLifecycle({
+            id: "runtime-cleanup",
+            cleanup: () => new Promise(() => undefined),
+          });
+          api.registerSessionSchedulerJob({
+            id: "scheduler-cleanup",
+            sessionKey: "agent:main:main",
+            kind: "monitor",
+            cleanup: () => new Promise(() => undefined),
+          });
+        },
+      });
+
+      const cleanupPromise = runPluginHostCleanup({
+        cfg: config,
+        registry: registry.registry,
+        pluginId: "hanging-cleanup-fixture",
+        reason: "delete",
+      });
+      for (let index = 0; index < 3; index += 1) {
+        await vi.advanceTimersByTimeAsync(PLUGIN_HOST_CLEANUP_TIMEOUT_MS + 1);
+      }
+      await expect(cleanupPromise).resolves.toMatchObject({
+        failures: [
+          expect.objectContaining({
+            pluginId: "hanging-cleanup-fixture",
+            hookId: "session:state",
+          }),
+          expect.objectContaining({
+            pluginId: "hanging-cleanup-fixture",
+            hookId: "runtime:runtime-cleanup",
+          }),
+          expect.objectContaining({
+            pluginId: "hanging-cleanup-fixture",
+            hookId: "scheduler:scheduler-cleanup",
+          }),
+        ],
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("preserves durable plugin session state during plugin restart cleanup", async () => {

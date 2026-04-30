@@ -7,11 +7,42 @@ import type {
   PluginHookLlmInputEvent,
   PluginHookLlmOutputEvent,
 } from "../../plugins/hook-types.js";
+import { resolveGlobalSingleton } from "../../shared/global-singleton.js";
 import { buildAgentHookContext, type AgentHarnessHookContext } from "./hook-context.js";
 
 const log = createSubsystemLogger("agents/harness");
+const FINALIZE_RETRY_BUDGET_KEY = Symbol.for("openclaw.pluginFinalizeRetryBudget");
+const FINALIZE_RETRY_BUDGET_MAX_ENTRIES = 2048;
 
 type AgentHarnessHookRunner = ReturnType<typeof getGlobalHookRunner>;
+
+function getFinalizeRetryBudget(): Map<string, number> {
+  return resolveGlobalSingleton<Map<string, number>>(FINALIZE_RETRY_BUDGET_KEY, () => new Map());
+}
+
+function pruneFinalizeRetryBudget(budget: Map<string, number>): void {
+  while (budget.size > FINALIZE_RETRY_BUDGET_MAX_ENTRIES) {
+    const oldest = budget.keys().next().value;
+    if (oldest === undefined) {
+      return;
+    }
+    budget.delete(oldest);
+  }
+}
+
+export function clearAgentHarnessFinalizeRetryBudget(params?: { runId?: string }): void {
+  const budget = getFinalizeRetryBudget();
+  if (!params?.runId) {
+    budget.clear();
+    return;
+  }
+  const prefix = `${params.runId}:`;
+  for (const key of budget.keys()) {
+    if (key.startsWith(prefix)) {
+      budget.delete(key);
+    }
+  }
+}
 
 export function runAgentHarnessLlmInputHook(params: {
   event: PluginHookLlmInputEvent;
@@ -73,8 +104,13 @@ export async function runAgentHarnessBeforeAgentFinalizeHook(params: {
     return { action: "continue" };
   }
   try {
+    const eventForNormalization: PluginHookBeforeAgentFinalizeEvent = {
+      ...params.event,
+      runId: params.event.runId ?? params.ctx.runId,
+    };
     return normalizeBeforeAgentFinalizeResult(
       await hookRunner.runBeforeAgentFinalize(params.event, buildAgentHookContext(params.ctx)),
+      eventForNormalization,
     );
   } catch (error) {
     log.warn(`before_agent_finalize hook failed: ${String(error)}`);
@@ -84,6 +120,7 @@ export async function runAgentHarnessBeforeAgentFinalizeHook(params: {
 
 function normalizeBeforeAgentFinalizeResult(
   result: PluginHookBeforeAgentFinalizeResult | undefined,
+  event?: PluginHookBeforeAgentFinalizeEvent,
 ): AgentHarnessBeforeAgentFinalizeOutcome {
   if (result?.action === "finalize") {
     return result.reason?.trim()
@@ -91,6 +128,26 @@ function normalizeBeforeAgentFinalizeResult(
       : { action: "finalize" };
   }
   if (result?.action === "revise") {
+    const retryInstruction = result.retry?.instruction?.trim();
+    if (retryInstruction) {
+      const maxAttempts =
+        typeof result.retry?.maxAttempts === "number" && Number.isFinite(result.retry.maxAttempts)
+          ? Math.max(1, Math.floor(result.retry.maxAttempts))
+          : 1;
+      const retryKey = [
+        event?.runId ?? event?.sessionId ?? "unknown-run",
+        result.retry?.idempotencyKey?.trim() || retryInstruction.slice(0, 160),
+      ].join(":");
+      const budget = getFinalizeRetryBudget();
+      const nextCount = (budget.get(retryKey) ?? 0) + 1;
+      budget.delete(retryKey);
+      budget.set(retryKey, nextCount);
+      pruneFinalizeRetryBudget(budget);
+      if (nextCount > maxAttempts) {
+        return { action: "continue" };
+      }
+      return { action: "revise", reason: retryInstruction };
+    }
     const reason = result.reason?.trim();
     return reason ? { action: "revise", reason } : { action: "continue" };
   }

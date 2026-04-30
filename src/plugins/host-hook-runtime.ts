@@ -2,6 +2,7 @@ import type { AgentEventPayload } from "../infra/agent-events.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
+import { withPluginHostCleanupTimeout } from "./host-hook-cleanup-timeout.js";
 import {
   isPluginJsonValue,
   type PluginHostCleanupReason,
@@ -33,6 +34,7 @@ type PluginHostRuntimeState = {
 
 const PLUGIN_HOST_RUNTIME_STATE_KEY = Symbol.for("openclaw.pluginHostRuntimeState");
 const CLOSED_RUN_IDS_MAX = 512;
+export const PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS = 5_000;
 const log = createSubsystemLogger("plugins/host-hooks");
 
 function getPluginHostRuntimeState(): PluginHostRuntimeState {
@@ -80,6 +82,28 @@ function trackAgentEventHandler(runId: string, pending: Promise<void>): void {
     if (handlers.size === 0) {
       state.pendingAgentEventHandlersByRunId.delete(runId);
     }
+  });
+}
+
+function waitForTerminalEventHandlers(pendingHandlers: Set<Promise<void>>): Promise<void> {
+  if (pendingHandlers.size === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const timeout = setTimeout(resolveOnce, PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS);
+    timeout.unref?.();
+
+    function resolveOnce() {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve();
+    }
+
+    void Promise.allSettled(pendingHandlers).then(resolveOnce);
   });
 }
 
@@ -273,7 +297,7 @@ export function dispatchPluginAgentEventSubscriptions(params: {
     const pendingForRun =
       getPluginHostRuntimeState().pendingAgentEventHandlersByRunId.get(params.event.runId) ??
       new Set(pendingHandlers);
-    void Promise.allSettled(pendingForRun).then(() => {
+    void waitForTerminalEventHandlers(pendingForRun).then(() => {
       clearPluginRunContext({ runId: params.event.runId });
     });
   }
@@ -360,6 +384,10 @@ export function getPluginSessionSchedulerJobGeneration(params: {
   return record.generation;
 }
 
+export function makePluginSessionSchedulerJobKey(pluginId: string, jobId: string): string {
+  return JSON.stringify([pluginId, jobId]);
+}
+
 export async function cleanupPluginSessionSchedulerJobs(params: {
   pluginId?: string;
   reason: PluginHostCleanupReason;
@@ -371,6 +399,7 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
     generation?: number;
   }[];
   preserveJobIds?: ReadonlySet<string>;
+  excludeJobKeys?: ReadonlySet<string>;
 }): Promise<Array<{ pluginId: string; hookId: string; error: unknown }>> {
   const state = getPluginHostRuntimeState();
   const failures: Array<{ pluginId: string; hookId: string; error: unknown }> = [];
@@ -406,25 +435,30 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
         continue;
       }
       const preserveJob = params.preserveJobIds?.has(jobId) ?? false;
-      if (
-        preserveJob &&
-        (record.generation === undefined || liveGeneration === record.generation)
-      ) {
+      if (preserveJob) {
+        // preserveJobIds means "do not run cleanup at all" — even across
+        // generation mismatches. The generation-matched deletion below would
+        // otherwise still call the OLD cleanup callback, which can remove
+        // external scheduled jobs (e.g. cron.remove) and break the live
+        // newer-generation registration that took over this jobId.
         continue;
       }
       // A newer generation may already own this id. The old cleanup callback can
       // still release plugin-owned resources, while deletion below is generation
       // matched so it cannot remove the newer live record.
+      const hookId = `scheduler:${jobId}`;
       try {
-        await record.job.cleanup?.({
-          reason: params.reason,
-          sessionKey,
-          jobId,
-        });
+        await withPluginHostCleanupTimeout(hookId, () =>
+          record.job.cleanup?.({
+            reason: params.reason,
+            sessionKey,
+            jobId,
+          }),
+        );
       } catch (error) {
         failures.push({
           pluginId: record.pluginId,
-          hookId: `scheduler:${jobId}`,
+          hookId,
           error,
         });
         continue;
@@ -448,16 +482,25 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
       if (params.sessionKey && record.job.sessionKey !== params.sessionKey) {
         continue;
       }
+      if (params.excludeJobKeys?.has(makePluginSessionSchedulerJobKey(pluginId, jobId))) {
+        continue;
+      }
+      if (params.preserveJobIds?.has(jobId)) {
+        continue;
+      }
+      const hookId = `scheduler:${jobId}`;
       try {
-        await record.job.cleanup?.({
-          reason: params.reason,
-          sessionKey: record.job.sessionKey,
-          jobId,
-        });
+        await withPluginHostCleanupTimeout(hookId, () =>
+          record.job.cleanup?.({
+            reason: params.reason,
+            sessionKey: record.job.sessionKey,
+            jobId,
+          }),
+        );
       } catch (error) {
         failures.push({
           pluginId,
-          hookId: `scheduler:${jobId}`,
+          hookId,
           error,
         });
         continue;

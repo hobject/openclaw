@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { getRuntimeConfig } from "../config/config.js";
 import { loadSessionStore, updateSessionStore, type SessionEntry } from "../config/sessions.js";
 import { resolveAgentMainSessionKey } from "../config/sessions/main-session.js";
 import { resolveStorePath } from "../config/sessions/paths.js";
@@ -69,6 +70,8 @@ function isPluginNextTurnInjectionRecord(value: unknown): value is PluginNextTur
       (typeof candidate.ttlMs === "number" &&
         Number.isFinite(candidate.ttlMs) &&
         candidate.ttlMs >= 0)) &&
+    (candidate.priority === undefined ||
+      (typeof candidate.priority === "number" && Number.isFinite(candidate.priority))) &&
     (candidate.idempotencyKey === undefined || typeof candidate.idempotencyKey === "string")
   );
 }
@@ -163,14 +166,17 @@ function buildSessionStoreScanTargets(params: {
   return [...targets];
 }
 
-function loadPluginHostHookSessionEntry(params: { cfg: OpenClawConfig; sessionKey: string }): {
+function loadPluginHostHookSessionEntry(
+  params: { cfg?: OpenClawConfig; sessionKey: string } | string,
+): {
   storePath: string;
   entry?: SessionEntry;
   canonicalKey: string;
   storeKey: string;
 } {
-  const key = normalizeOptionalString(params.sessionKey) ?? "";
-  const cfg = params.cfg;
+  const key =
+    normalizeOptionalString(typeof params === "string" ? params : params.sessionKey) ?? "";
+  const cfg = typeof params === "string" ? getRuntimeConfig() : (params.cfg ?? getRuntimeConfig());
   const canonicalKey = resolveSessionStoreKey({ cfg, sessionKey: key });
   const agentId = resolveSessionStoreAgentId(cfg, canonicalKey);
   const scanTargets = buildSessionStoreScanTargets({ cfg, key, canonicalKey, agentId });
@@ -221,6 +227,10 @@ function toPluginNextTurnInjectionRecord(params: {
     text: params.injection.text,
     idempotencyKey: params.injection.idempotencyKey?.trim() || undefined,
     placement: params.injection.placement ?? "prepend_context",
+    priority:
+      typeof params.injection.priority === "number" && Number.isFinite(params.injection.priority)
+        ? params.injection.priority
+        : undefined,
     ttlMs: params.injection.ttlMs,
     createdAt: params.now,
     metadata: params.injection.metadata,
@@ -228,7 +238,7 @@ function toPluginNextTurnInjectionRecord(params: {
 }
 
 export async function enqueuePluginNextTurnInjection(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   pluginId: string;
   pluginName?: string;
   injection: PluginNextTurnInjection;
@@ -275,7 +285,16 @@ export async function enqueuePluginNextTurnInjection(params: {
   ) {
     return { enqueued: false, id: "", sessionKey };
   }
-  const loaded = loadPluginHostHookSessionEntry({ cfg: params.cfg, sessionKey });
+  if (
+    params.injection.priority !== undefined &&
+    (typeof params.injection.priority !== "number" || !Number.isFinite(params.injection.priority))
+  ) {
+    return { enqueued: false, id: "", sessionKey };
+  }
+  const loaded = loadPluginHostHookSessionEntry({
+    cfg: params.cfg ?? getRuntimeConfig(),
+    sessionKey,
+  });
   if (!loaded.entry) {
     return { enqueued: false, id: "", sessionKey };
   }
@@ -324,7 +343,7 @@ export async function enqueuePluginNextTurnInjection(params: {
 }
 
 export async function drainPluginNextTurnInjections(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   sessionKey?: string;
   now?: number;
 }): Promise<PluginNextTurnInjectionRecord[]> {
@@ -332,7 +351,8 @@ export async function drainPluginNextTurnInjections(params: {
   if (!sessionKey) {
     return [];
   }
-  const loaded = loadPluginHostHookSessionEntry({ cfg: params.cfg, sessionKey });
+  const cfg = params.cfg ?? getRuntimeConfig();
+  const loaded = loadPluginHostHookSessionEntry({ cfg, sessionKey });
   if (!loaded.entry) {
     return [];
   }
@@ -359,7 +379,7 @@ export async function drainPluginNextTurnInjections(params: {
     );
     const drained: PluginNextTurnInjectionRecord[] = [];
     for (const [pluginId, entries] of Object.entries(entry.pluginNextTurnInjections)) {
-      if (!activePluginIds.has(pluginId) || !isPluginPromptInjectionEnabled(params.cfg, pluginId)) {
+      if (!activePluginIds.has(pluginId) || !isPluginPromptInjectionEnabled(cfg, pluginId)) {
         continue;
       }
       // Guard against malformed/hand-edited persisted state — a non-array value
@@ -372,7 +392,10 @@ export async function drainPluginNextTurnInjections(params: {
       );
       drained.push(...liveEntries);
     }
-    drained.sort((left, right) => left.createdAt - right.createdAt);
+    drained.sort((left, right) => {
+      const byPriority = (right.priority ?? 0) - (left.priority ?? 0);
+      return byPriority !== 0 ? byPriority : left.createdAt - right.createdAt;
+    });
     // A drain is the consume boundary for this session queue. Inactive plugin
     // records are stale owner state and are discarded with expired records.
     delete entry.pluginNextTurnInjections;
@@ -383,8 +406,27 @@ export async function drainPluginNextTurnInjections(params: {
   });
 }
 
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Session-extension JSON reads are caller-typed by namespace.
+export function getPluginSessionExtensionSync<T extends PluginJsonValue = PluginJsonValue>(params: {
+  pluginId: string;
+  sessionKey?: string;
+  namespace: string;
+}): T | undefined {
+  const pluginId = params.pluginId.trim();
+  const sessionKey = params.sessionKey?.trim();
+  const namespace = normalizeNamespace(params.namespace);
+  if (!pluginId || !sessionKey || !namespace) {
+    return undefined;
+  }
+  const loaded = loadPluginHostHookSessionEntry(sessionKey);
+  const value = loaded.entry?.pluginExtensions?.[pluginId]?.[namespace] as
+    | PluginJsonValue
+    | undefined;
+  return value === undefined ? undefined : (copyJsonValue(value) as T);
+}
+
 export async function drainPluginNextTurnInjectionContext(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   sessionKey?: string;
   now?: number;
 }): Promise<PluginAgentTurnPrepareResult & { queuedInjections: PluginNextTurnInjectionRecord[] }> {

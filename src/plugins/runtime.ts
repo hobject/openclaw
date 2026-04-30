@@ -5,6 +5,7 @@ import {
   dispatchPluginAgentEventSubscriptions,
 } from "./host-hook-runtime.js";
 import { createEmptyPluginRegistry } from "./registry-empty.js";
+import { markPluginRegistryRetired } from "./registry-lifecycle.js";
 import type { PluginRegistry } from "./registry-types.js";
 import {
   PLUGIN_REGISTRY_STATE,
@@ -47,8 +48,6 @@ const state: RegistryState = (() => {
   return registryState;
 })();
 
-let pluginAgentEventUnsubscribe: (() => void) | undefined;
-
 function registryHasPluginHostCleanupWork(registry: PluginRegistry | null): boolean {
   if (!registry) {
     return false;
@@ -78,12 +77,12 @@ async function cleanupPreviousPluginHostRegistry(params: {
 }
 
 function syncPluginAgentEventBridge(registry: PluginRegistry | null): void {
-  pluginAgentEventUnsubscribe?.();
-  pluginAgentEventUnsubscribe = undefined;
+  state.agentEventUnsubscribe?.();
+  state.agentEventUnsubscribe = undefined;
   if (!registry) {
     return;
   }
-  pluginAgentEventUnsubscribe = onAgentEvent((event) => {
+  state.agentEventUnsubscribe = onAgentEvent((event) => {
     dispatchPluginAgentEventSubscriptions({ registry: state.activeRegistry, event });
   });
 }
@@ -129,6 +128,9 @@ export function setActivePluginRegistry(
   workspaceDir?: string,
 ) {
   const previousRegistry = asPluginRegistry(state.activeRegistry);
+  if (previousRegistry && previousRegistry !== registry) {
+    markPluginRegistryRetired(previousRegistry);
+  }
   state.activeRegistry = registry;
   state.activeVersion += 1;
   syncTrackedSurface(state.httpRoute, registry, true);

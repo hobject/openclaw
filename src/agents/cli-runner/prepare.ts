@@ -33,8 +33,10 @@ import {
   resolveBootstrapPromptTruncationWarningMode,
   resolveBootstrapTotalMaxChars,
 } from "../pi-embedded-helpers.js";
-import { resolvePromptBuildHookResult } from "../pi-embedded-runner/run/attempt.prompt-helpers.js";
-import { resolveAttemptPrependSystemContext } from "../pi-embedded-runner/run/attempt.prompt-helpers.js";
+import {
+  resolveAttemptPrependSystemContext,
+  resolvePromptBuildHookResult,
+} from "../pi-embedded-runner/run/attempt.prompt-helpers.js";
 import { composeSystemPromptWithHookContext } from "../pi-embedded-runner/run/attempt.thread-helpers.js";
 import { applyPluginTextReplacements } from "../plugin-text-transforms.js";
 import { resolveSkillsPromptForRun } from "../skills.js";
@@ -328,11 +330,22 @@ export async function prepareCliRunContext(
   let systemPrompt = transformedSystemPrompt;
   let preparedPrompt = params.prompt;
   const hookRunner = getGlobalHookRunner();
+  // `loadOpenClawHistoryMessages()` reads and parses transcript history from
+  // disk, so only load it when a registered prompt-build hook actually
+  // consumes `messages`. This keeps the no-hook path free of avoidable disk
+  // I/O. `heartbeat_prompt_contribution` does not consume `messages`, so it
+  // is intentionally excluded.
+  const hookRunnerNeedsHistoryMessages = Boolean(
+    hookRunner &&
+    (hookRunner.hasHooks("agent_turn_prepare") ||
+      hookRunner.hasHooks("before_prompt_build") ||
+      hookRunner.hasHooks("before_agent_start")),
+  );
   try {
     const hookResult = await resolvePromptBuildHookResult({
       config: params.config ?? getRuntimeConfig(),
       prompt: params.prompt,
-      messages: loadOpenClawHistoryMessages(),
+      messages: hookRunnerNeedsHistoryMessages ? loadOpenClawHistoryMessages() : [],
       hookCtx: {
         runId: params.runId,
         agentId: sessionAgentId,
