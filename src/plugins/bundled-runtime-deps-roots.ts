@@ -91,7 +91,10 @@ function resolveSystemdStateDirectory(env: NodeJS.ProcessEnv): string | null {
   if (!raw) {
     return null;
   }
-  const first = raw.split(path.delimiter).find((entry) => entry.trim().length > 0);
+  const first = raw
+    .split(path.delimiter)
+    .map((entry) => entry.trim())
+    .find((entry) => path.isAbsolute(entry));
   return first ? path.resolve(first) : null;
 }
 
@@ -270,6 +273,7 @@ export function resolveBundledRuntimeDependencyPackageInstallRootPlan(
   options: { env?: NodeJS.ProcessEnv; forceExternal?: boolean } = {},
 ): BundledRuntimeDepsInstallRootPlan {
   const env = options.env ?? process.env;
+  const systemdStateDir = resolveSystemdStateDirectory(env);
   const externalRoots = resolveExternalBundledRuntimeDepsInstallRoots({
     pluginRoot: path.join(packageRoot, "dist", "extensions", "__package__"),
     env,
@@ -277,7 +281,7 @@ export function resolveBundledRuntimeDependencyPackageInstallRootPlan(
   if (
     options.forceExternal ||
     env.OPENCLAW_PLUGIN_STAGE_DIR?.trim() ||
-    env.STATE_DIRECTORY?.trim() ||
+    systemdStateDir ||
     !isSourceCheckoutRoot(packageRoot)
   ) {
     return createBundledRuntimeDepsInstallRootPlan({
@@ -322,11 +326,12 @@ export function resolveBundledRuntimeDependencyInstallRootPlan(
   options: { env?: NodeJS.ProcessEnv; forceExternal?: boolean } = {},
 ): BundledRuntimeDepsInstallRootPlan {
   const env = options.env ?? process.env;
+  const systemdStateDir = resolveSystemdStateDirectory(env);
   const externalRoots = resolveExternalBundledRuntimeDepsInstallRoots({ pluginRoot, env });
   if (
     options.forceExternal ||
     env.OPENCLAW_PLUGIN_STAGE_DIR?.trim() ||
-    env.STATE_DIRECTORY?.trim() ||
+    systemdStateDir ||
     isPackagedBundledPluginRoot(pluginRoot)
   ) {
     return createBundledRuntimeDepsInstallRootPlan({

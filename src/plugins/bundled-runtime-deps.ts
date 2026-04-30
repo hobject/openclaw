@@ -254,6 +254,7 @@ export function scanBundledPluginRuntimeDeps(params: {
     conflicts,
     installRootPlan,
   });
+
   return { deps: plan.deps, missing: plan.missing, conflicts: plan.conflicts };
 }
 
