@@ -16,6 +16,10 @@ import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { sleepWithAbort } from "../../infra/backoff.js";
 import { formatErrorMessage } from "../../infra/errors.js";
 import type { OutboundDeliveryResult } from "../../infra/outbound/deliver.js";
+import {
+  createOutboundPayloadPlan,
+  projectOutboundPayloadPlanForMirror,
+} from "../../infra/outbound/payloads.js";
 import { normalizeTargetForProvider } from "../../infra/outbound/target-normalization.js";
 import { hasReplyPayloadContent } from "../../interactive/payload.js";
 import { stringifyRouteThreadId } from "../../plugin-sdk/channel-route.js";
@@ -582,11 +586,15 @@ export async function dispatchCronDelivery(
         delivered = true;
         return null;
       }
+      const deliverySessionKey = params.agentSessionKey;
       const deliverySession = buildOutboundSessionContext({
         cfg: params.cfgWithAgentDefaults,
         agentId: params.agentId,
-        sessionKey: params.agentSessionKey,
+        sessionKey: deliverySessionKey,
       });
+      const mirrorProjection = projectOutboundPayloadPlanForMirror(
+        createOutboundPayloadPlan(payloadsForDelivery),
+      );
 
       // Track bestEffort partial failures so we can log them and avoid
       // marking the job as delivered when payloads were silently dropped.
@@ -609,6 +617,13 @@ export async function dispatchCronDelivery(
           threadId: delivery.threadId,
           payloads: payloadsForDelivery,
           session: deliverySession,
+          mirror: {
+            sessionKey: deliverySessionKey,
+            agentId: params.agentId,
+            text: mirrorProjection.text || undefined,
+            mediaUrls: mirrorProjection.mediaUrls.length ? mirrorProjection.mediaUrls : undefined,
+            idempotencyKey: deliveryIdempotencyKey,
+          },
           identity,
           bestEffort: params.deliveryBestEffort,
           deps: createOutboundSendDeps(params.deps),
