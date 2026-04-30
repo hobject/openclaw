@@ -112,6 +112,7 @@
 
 /* Light theme tokens apply to every light-mode family. */
 :root[data-theme-mode="light"] {
+  --selection-fg: #fff;
   --bg: #f8f9fa;
   --bg-accent: #f1f3f5;
   --bg-elevated: #ffffff;
@@ -215,6 +216,8 @@
   --accent-muted: #e5243b;
   --accent-subtle: rgba(229, 36, 59, 0.12);
   --accent-glow: rgba(229, 36, 59, 0.24);
+  --selection-bg: #c41e30;
+  --selection-fg: #fff;
   --primary: #e5243b;
   --primary-foreground: #fafafa;
 
@@ -270,6 +273,7 @@
 }
 
 :root[data-theme="openknot-light"] {
+  --selection-fg: #fff;
   /*
    * Accent — deep red on cool white
    *
@@ -404,6 +408,7 @@
 }
 
 :root[data-theme="dash-light"] {
+  --selection-fg: #fff;
   /*
    * Accent — deep chocolate on warm parchment
    *
@@ -551,8 +556,8 @@ select {
 }
 
 ::selection {
-  background: var(--accent-subtle);
-  color: var(--text-strong);
+  background: var(--selection-bg, var(--accent));
+  color: var(--selection-fg, #000);
 }
 
 /* Scrollbar styling - Minimal, barely visible */
