@@ -487,6 +487,7 @@ export async function startGatewayServer(
     enqueueSystemEvent(`[${code}] ${message}`, {
       sessionKey: resolveMainSessionKey(cfg),
       contextKey: code,
+      trusted: false,
     });
   };
   const activateRuntimeSecrets = createRuntimeSecretsActivator({
@@ -865,6 +866,7 @@ export async function startGatewayServer(
         transcriptUnsub: runtimeState.transcriptUnsub,
         lifecycleUnsub: runtimeState.lifecycleUnsub,
         chatRunState,
+        chatRunRegistry: chatRunState.registry,
         clients,
         configReloader: runtimeState.configReloader,
         wss,
