@@ -764,7 +764,10 @@ async function runModelRun(params: {
 
 async function buildModelProviders() {
   const cfg = getRuntimeConfig();
-  const catalog = await loadModelCatalog({ config: cfg });
+  // Read-only inspection: skip the models.json refresh path that runs heavy
+  // plugin-runtime discovery (`ensureOpenClawModelsJson` →
+  // `resolveImplicitProviders`). Mirrors `models list` (#74986).
+  const catalog = await loadModelCatalog({ config: cfg, readOnly: true });
   const selectedProvider = resolveSelectedProviderFromModelRef(
     resolveAgentModelPrimaryValue(cfg.agents?.defaults?.model),
   );
@@ -1605,7 +1608,10 @@ export function registerCapabilityCli(program: Command) {
     .option("--json", "Output JSON", false)
     .action(async (opts) => {
       await runCommandWithRuntime(defaultRuntime, async () => {
-        const result = await loadModelCatalog({ config: getRuntimeConfig() });
+        const result = await loadModelCatalog({
+          config: getRuntimeConfig(),
+          readOnly: true,
+        });
         emitJsonOrText(defaultRuntime, Boolean(opts.json), result, providerSummaryText);
       });
     });
@@ -1618,7 +1624,10 @@ export function registerCapabilityCli(program: Command) {
     .action(async (opts) => {
       await runCommandWithRuntime(defaultRuntime, async () => {
         const target = normalizeStringifiedOptionalString(opts.model) ?? "";
-        const catalog = await loadModelCatalog({ config: getRuntimeConfig() });
+        const catalog = await loadModelCatalog({
+          config: getRuntimeConfig(),
+          readOnly: true,
+        });
         const entry =
           catalog.find((candidate) => `${candidate.provider}/${candidate.id}` === target) ??
           catalog.find((candidate) => candidate.id === target);
