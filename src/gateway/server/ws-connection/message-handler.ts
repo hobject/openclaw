@@ -1314,6 +1314,9 @@ export function attachGatewayWsMessageHandler(params: {
           socket,
           connect: connectParams,
           connId,
+          connectionHealth: {
+            connectedAtMs: Date.now(),
+          },
           isDeviceTokenAuth: authMethod === "device-token",
           usesSharedGatewayAuth,
           sharedGatewaySessionGeneration,

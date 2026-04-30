@@ -13,12 +13,15 @@ import type { ConnectParams, ErrorShape, RequestFrame } from "../protocol/index.
 import type { GatewayBroadcastFn, GatewayBroadcastToConnIdsFn } from "../server-broadcast-types.js";
 import type { ChannelRuntimeSnapshot } from "../server-channel-runtime.types.js";
 import type { DedupeEntry } from "../server-shared.js";
+import type { GatewayConnectionHealthState } from "../server/ws-types.js";
 
 type SubsystemLogger = ReturnType<typeof createSubsystemLogger>;
 
 export type GatewayClient = {
   connect: ConnectParams;
   connId?: string;
+  socket?: { readyState: number };
+  connectionHealth?: GatewayConnectionHealthState;
   clientIp?: string;
   canvasHostUrl?: string;
   canvasCapability?: string;
