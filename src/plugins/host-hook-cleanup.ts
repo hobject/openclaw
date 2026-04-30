@@ -1,10 +1,16 @@
 import fs from "node:fs";
+import { getRuntimeConfig } from "../config/config.js";
 import { updateSessionStore } from "../config/sessions/store.js";
 import { resolveAllAgentSessionStoreTargetsSync } from "../config/sessions/targets.js";
 import type { SessionEntry } from "../config/sessions/types.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { normalizeLowercaseStringOrEmpty } from "../shared/string-coerce.js";
-import { cleanupPluginSessionSchedulerJobs, clearPluginRunContext } from "./host-hook-runtime.js";
+import { withPluginHostCleanupTimeout } from "./host-hook-cleanup-timeout.js";
+import {
+  cleanupPluginSessionSchedulerJobs,
+  clearPluginRunContext,
+  makePluginSessionSchedulerJobKey,
+} from "./host-hook-runtime.js";
 import type { PluginHostCleanupReason } from "./host-hooks.js";
 import type { PluginRegistry } from "./registry-types.js";
 
@@ -101,7 +107,7 @@ async function clearPluginOwnedSessionStores(params: {
 }
 
 export async function runPluginHostCleanup(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   registry?: PluginRegistry | null;
   pluginId?: string;
   reason: PluginHostCleanupReason;
@@ -113,7 +119,7 @@ export async function runPluginHostCleanup(params: {
     params.reason === "restart"
       ? 0
       : await clearPluginOwnedSessionStores({
-          cfg: params.cfg,
+          cfg: params.cfg ?? getRuntimeConfig(),
           pluginId: params.pluginId,
           sessionKey: params.sessionKey,
         });
@@ -131,16 +137,19 @@ export async function runPluginHostCleanup(params: {
     if (!cleanup) {
       continue;
     }
+    const hookId = `session:${registration.extension.namespace}`;
     try {
-      await cleanup({
-        reason: params.reason,
-        sessionKey: params.sessionKey,
-      });
+      await withPluginHostCleanupTimeout(hookId, () =>
+        cleanup({
+          reason: params.reason,
+          sessionKey: params.sessionKey,
+        }),
+      );
       cleanupCount += 1;
     } catch (error) {
       failures.push({
         pluginId: registration.pluginId,
-        hookId: `session:${registration.extension.namespace}`,
+        hookId,
         error,
       });
     }
@@ -153,17 +162,20 @@ export async function runPluginHostCleanup(params: {
     if (!cleanup) {
       continue;
     }
+    const hookId = `runtime:${registration.lifecycle.id}`;
     try {
-      await cleanup({
-        reason: params.reason,
-        sessionKey: params.sessionKey,
-        runId: params.runId,
-      });
+      await withPluginHostCleanupTimeout(hookId, () =>
+        cleanup({
+          reason: params.reason,
+          sessionKey: params.sessionKey,
+          runId: params.runId,
+        }),
+      );
       cleanupCount += 1;
     } catch (error) {
       failures.push({
         pluginId: registration.pluginId,
-        hookId: `runtime:${registration.lifecycle.id}`,
+        hookId,
         error,
       });
     }
@@ -178,7 +190,29 @@ export async function runPluginHostCleanup(params: {
   for (const failure of schedulerFailures) {
     failures.push(failure);
   }
-  if (params.pluginId || params.runId) {
+  if (registry?.sessionSchedulerJobs && params.reason !== "restart") {
+    const registrySchedulerJobKeys = new Set(
+      registry.sessionSchedulerJobs
+        .filter((record) => !params.pluginId || record.pluginId === params.pluginId)
+        .map((record) => ({
+          pluginId: record.pluginId,
+          jobId: typeof record.job.id === "string" ? record.job.id.trim() : "",
+        }))
+        .filter(({ jobId }) => jobId.length > 0)
+        .map(({ pluginId, jobId }) => makePluginSessionSchedulerJobKey(pluginId, jobId)),
+    );
+    const runtimeSchedulerFailures = await cleanupPluginSessionSchedulerJobs({
+      pluginId: params.pluginId,
+      reason: params.reason,
+      sessionKey: params.sessionKey,
+      preserveJobIds: params.preserveSchedulerJobIds,
+      excludeJobKeys: registrySchedulerJobKeys,
+    });
+    for (const failure of runtimeSchedulerFailures) {
+      failures.push(failure);
+    }
+  }
+  if ((params.pluginId || params.runId) && (params.reason !== "restart" || params.runId)) {
     clearPluginRunContext({ pluginId: params.pluginId, runId: params.runId });
   }
   return { cleanupCount, failures };

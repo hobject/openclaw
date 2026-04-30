@@ -10,7 +10,6 @@ import {
   normalizeCommandDescriptorName,
   sanitizeCommandDescriptorDescription,
 } from "../cli/program/command-descriptor-utils.js";
-import type { OpenClawConfig } from "../config/types.openclaw.js";
 import {
   clearContextEnginesForOwner,
   registerContextEngineForOwner,
@@ -31,6 +30,7 @@ import {
 } from "../plugin-state/plugin-state-store.js";
 import { normalizePluginGatewayMethodScope } from "../shared/gateway-method-policy.js";
 import { resolveGlobalSingleton } from "../shared/global-singleton.js";
+import type { JsonSchemaObject } from "../shared/json-schema.types.js";
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalString,
@@ -68,11 +68,18 @@ import {
 } from "./host-hook-runtime.js";
 import { enqueuePluginNextTurnInjection } from "./host-hook-state.js";
 import {
+  emitPluginAgentEvent,
+  schedulePluginSessionTurn,
+  sendPluginSessionAttachment,
+  unschedulePluginSessionTurnsByTag,
+} from "./host-hook-workflow.js";
+import {
   isPluginJsonValue,
   normalizePluginHostHookId,
   type PluginAgentEventSubscriptionRegistration,
   type PluginControlUiDescriptor,
   type PluginRuntimeLifecycleRegistration,
+  type PluginSessionActionRegistration,
   type PluginSessionSchedulerJobRegistration,
   type PluginSessionExtensionRegistration,
   type PluginToolMetadataRegistration,
@@ -99,6 +106,7 @@ import {
 } from "./memory-state.js";
 import { normalizeRegisteredProvider } from "./provider-validation.js";
 import { createEmptyPluginRegistry } from "./registry-empty.js";
+import { isPluginRegistryRetired } from "./registry-lifecycle.js";
 import type {
   PluginCliBackendRegistration,
   PluginCliRegistration,
@@ -117,6 +125,7 @@ import type {
   PluginReloadRegistration,
   PluginRuntimeLifecycleRegistryRegistration,
   PluginSecurityAuditCollectorRegistration,
+  PluginSessionActionRegistryRegistration,
   PluginServiceRegistration,
   PluginSessionExtensionRegistryRegistration,
   PluginTextTransformsRegistration,
@@ -125,6 +134,8 @@ import type {
 } from "./registry-types.js";
 import { withPluginRuntimePluginIdScope } from "./runtime/gateway-request-scope.js";
 import type { PluginRuntime } from "./runtime/types.js";
+import { validateJsonSchemaValue } from "./schema-validator.js";
+import { normalizeSessionEntrySlotKey } from "./session-entry-slot-keys.js";
 import { defaultSlotIdForKey, hasKind } from "./slots.js";
 import {
   isConversationHookName,
@@ -178,6 +189,10 @@ type PluginOwnedProviderRegistration<T extends { id: string }> = {
   provider: T;
   source: string;
   rootDir?: string;
+};
+
+type PluginSideEffectGuard = {
+  active: boolean;
 };
 
 export type {
@@ -282,6 +297,7 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
   ]);
   const pluginHookRollback = new Map<string, HookRollbackEntry[]>();
   const pluginsWithChannelRegistrationConflict = new Set<string>();
+  const pluginSideEffectGuards = new Map<string, Set<PluginSideEffectGuard>>();
 
   const pushDiagnostic = (diag: PluginDiagnostic) => {
     registry.diagnostics.push(diag);
@@ -296,6 +312,25 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
       throw new Error(message);
     }
     return value;
+  };
+
+  const createPluginSideEffectGuard = (pluginId: string): PluginSideEffectGuard => {
+    const guard = { active: true };
+    const guards = pluginSideEffectGuards.get(pluginId) ?? new Set<PluginSideEffectGuard>();
+    guards.add(guard);
+    pluginSideEffectGuards.set(pluginId, guards);
+    return guard;
+  };
+
+  const deactivatePluginSideEffectGuards = (pluginId: string): void => {
+    const guards = pluginSideEffectGuards.get(pluginId);
+    if (!guards) {
+      return;
+    }
+    for (const guard of guards) {
+      guard.active = false;
+    }
+    pluginSideEffectGuards.delete(pluginId);
   };
 
   const registerCodexAppServerExtensionFactory = (
@@ -1501,6 +1536,80 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
     return normalized as string[];
   };
 
+  const normalizeControlUiSuppressHostInputWhile = (
+    value: unknown,
+  ): PluginControlUiDescriptor["suppressHostInputWhile"] | undefined | null => {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return null;
+    }
+    const record = value as Record<string, unknown>;
+    const stateNamespace = normalizeOptionalHostHookString(record.stateNamespace);
+    const predicateField = normalizeOptionalHostHookString(record.predicateField);
+    const requireHandlerActionId = normalizeOptionalHostHookString(record.requireHandlerActionId);
+    if (!stateNamespace || predicateField === "" || requireHandlerActionId === "") {
+      return null;
+    }
+    if (record.equalsSessionKey !== undefined && typeof record.equalsSessionKey !== "boolean") {
+      return null;
+    }
+    return {
+      stateNamespace,
+      ...(predicateField !== undefined ? { predicateField } : {}),
+      ...(record.equalsSessionKey !== undefined
+        ? { equalsSessionKey: record.equalsSessionKey }
+        : {}),
+      ...(requireHandlerActionId !== undefined ? { requireHandlerActionId } : {}),
+    };
+  };
+
+  const validateSessionActionSchema = (
+    record: PluginRecord,
+    id: string,
+    schema: unknown,
+  ): schema is JsonSchemaObject => {
+    if (schema === undefined) {
+      return true;
+    }
+    if (!isPluginJsonValue(schema)) {
+      pushDiagnostic({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: `session action schema must be JSON-compatible: ${id}`,
+      });
+      return false;
+    }
+    if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+      pushDiagnostic({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: `session action schema must be a JSON schema object: ${id}`,
+      });
+      return false;
+    }
+    try {
+      validateJsonSchemaValue({
+        schema: schema as JsonSchemaObject,
+        cacheKey: `plugin-session-action-registration:${record.id}:${id}`,
+        value: undefined,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushDiagnostic({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: `session action schema is not valid JSON Schema: ${id}: ${message}`,
+      });
+      return false;
+    }
+    return true;
+  };
+
   const controlUiSurfaces = new Set<PluginControlUiDescriptor["surface"]>([
     "session",
     "tool",
@@ -1524,6 +1633,11 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
       invalidMessage = "session extension projector must be synchronous";
     } else if (extension.cleanup !== undefined && typeof extension.cleanup !== "function") {
       invalidMessage = "session extension cleanup must be a function";
+    } else if (extension.sessionEntrySlotKey !== undefined) {
+      const slotKey = normalizeSessionEntrySlotKey(extension.sessionEntrySlotKey);
+      if (!slotKey.ok) {
+        invalidMessage = slotKey.error;
+      }
     }
     if (invalidMessage) {
       pushDiagnostic({
@@ -1675,7 +1789,13 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
     const label = normalizeHostHookString(descriptor.label);
     const description = normalizeOptionalHostHookString(descriptor.description);
     const placement = normalizeOptionalHostHookString(descriptor.placement);
+    const renderer = normalizeOptionalHostHookString(descriptor.renderer);
+    const stateNamespace = normalizeOptionalHostHookString(descriptor.stateNamespace);
+    const actionIds = normalizeHostHookStringList(descriptor.actionIds);
     const requiredScopes = normalizeHostHookStringList(descriptor.requiredScopes);
+    const suppressHostInputWhile = normalizeControlUiSuppressHostInputWhile(
+      descriptor.suppressHostInputWhile,
+    );
     const surface = typeof descriptor.surface === "string" ? descriptor.surface : "";
     if (
       !id ||
@@ -1683,7 +1803,11 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
       !controlUiSurfaces.has(surface as PluginControlUiDescriptor["surface"]) ||
       description === "" ||
       placement === "" ||
-      requiredScopes === null
+      renderer === "" ||
+      stateNamespace === "" ||
+      actionIds === null ||
+      requiredScopes === null ||
+      suppressHostInputWhile === null
     ) {
       pushDiagnostic({
         level: "error",
@@ -1740,6 +1864,10 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
         label,
         ...(description !== undefined ? { description } : {}),
         ...(placement !== undefined ? { placement } : {}),
+        ...(renderer !== undefined ? { renderer } : {}),
+        ...(stateNamespace !== undefined ? { stateNamespace } : {}),
+        ...(actionIds !== undefined ? { actionIds } : {}),
+        ...(suppressHostInputWhile !== undefined ? { suppressHostInputWhile } : {}),
         ...(requiredScopes !== undefined
           ? { requiredScopes: requiredScopes as OperatorScope[] }
           : {}),
@@ -1916,6 +2044,67 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
     return handle;
   };
 
+  const registerSessionAction = (record: PluginRecord, action: PluginSessionActionRegistration) => {
+    const id = normalizeHostHookString(action.id);
+    const description = normalizeOptionalHostHookString(action.description);
+    const requiredScopes = normalizeHostHookStringList(action.requiredScopes);
+    if (
+      !id ||
+      description === "" ||
+      requiredScopes === null ||
+      typeof action.handler !== "function"
+    ) {
+      pushDiagnostic({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: "session action registration requires id, handler, and valid optional fields",
+      });
+      return;
+    }
+    if (requiredScopes !== undefined) {
+      const unknownScope = requiredScopes.find((scope) => !isOperatorScope(scope));
+      if (unknownScope !== undefined) {
+        pushDiagnostic({
+          level: "error",
+          pluginId: record.id,
+          source: record.source,
+          message: `session action requiredScopes contains unknown operator scope: ${unknownScope}`,
+        });
+        return;
+      }
+    }
+    if (!validateSessionActionSchema(record, id, action.schema)) {
+      return;
+    }
+    const existing = (registry.sessionActions ?? []).find(
+      (entry) => entry.pluginId === record.id && entry.action.id === id,
+    );
+    if (existing) {
+      pushDiagnostic({
+        level: "error",
+        pluginId: record.id,
+        source: record.source,
+        message: `session action already registered: ${id}`,
+      });
+      return;
+    }
+    (registry.sessionActions ??= []).push({
+      pluginId: record.id,
+      pluginName: record.name,
+      action: {
+        ...action,
+        id,
+        ...(description !== undefined ? { description } : {}),
+        ...(requiredScopes !== undefined
+          ? { requiredScopes: requiredScopes as OperatorScope[] }
+          : {}),
+      },
+      source: record.source,
+      rootDir: record.rootDir,
+    } satisfies PluginSessionActionRegistryRegistration);
+  };
+
   const registerTypedHook = <K extends PluginHookName>(
     record: PluginRecord,
     hookName: K,
@@ -2068,6 +2257,11 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
     const registrationMode = params.registrationMode ?? "full";
     const registrationCapabilities = resolvePluginRegistrationCapabilities(registrationMode);
     pluginRuntimeRecordById.set(record.id, record);
+    const sideEffectGuard = createPluginSideEffectGuard(record.id);
+    const shouldCommitWorkflowSideEffect = () =>
+      sideEffectGuard.active &&
+      !isPluginRegistryRetired(registry) &&
+      registry.plugins.some((plugin) => plugin.id === record.id && plugin.status === "loaded");
     return buildPluginApi({
       id: record.id,
       name: record.name,
@@ -2264,7 +2458,7 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
                   });
                 }
                 return enqueuePluginNextTurnInjection({
-                  cfg: registryParams.runtime.config.current() as OpenClawConfig,
+                  cfg: params.config,
                   pluginId: record.id,
                   pluginName: record.name,
                   injection,
@@ -2277,6 +2471,19 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
               registerRuntimeLifecycle: (lifecycle) => registerRuntimeLifecycle(record, lifecycle),
               registerAgentEventSubscription: (subscription) =>
                 registerAgentEventSubscription(record, subscription),
+              emitAgentEvent: (event) => {
+                if (registryParams.activateGlobalSideEffects === false) {
+                  return { emitted: false, reason: "global side effects disabled" };
+                }
+                if (!shouldCommitWorkflowSideEffect()) {
+                  return { emitted: false, reason: "plugin is not loaded" };
+                }
+                return emitPluginAgentEvent({
+                  pluginId: record.id,
+                  pluginName: record.name,
+                  event,
+                });
+              },
               setRunContext: (patch) => setPluginRunContext({ pluginId: record.id, patch }),
               getRunContext: (get) => getPluginRunContext({ pluginId: record.id, get }),
               clearRunContext: (params) =>
@@ -2286,6 +2493,35 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
                   namespace: params.namespace,
                 }),
               registerSessionSchedulerJob: (job) => registerSessionSchedulerJob(record, job),
+              scheduleSessionTurn: (schedule) =>
+                registryParams.activateGlobalSideEffects === false
+                  ? Promise.resolve(undefined)
+                  : schedulePluginSessionTurn({
+                      pluginId: record.id,
+                      pluginName: record.name,
+                      origin: record.origin,
+                      schedule,
+                      shouldCommit: shouldCommitWorkflowSideEffect,
+                    }),
+              unscheduleSessionTurnsByTag: (request) =>
+                registryParams.activateGlobalSideEffects === false
+                  ? Promise.resolve({ removed: 0, failed: 0 })
+                  : unschedulePluginSessionTurnsByTag({
+                      pluginId: record.id,
+                      origin: record.origin,
+                      request,
+                    }),
+              sendSessionAttachment: (attachment) =>
+                registryParams.activateGlobalSideEffects === false
+                  ? Promise.resolve({ ok: false, error: "global side effects disabled" })
+                  : shouldCommitWorkflowSideEffect()
+                    ? sendPluginSessionAttachment({
+                        ...attachment,
+                        config: params.config,
+                        origin: record.origin,
+                      })
+                    : Promise.resolve({ ok: false, error: "plugin is not loaded" }),
+              registerSessionAction: (action) => registerSessionAction(record, action),
               registerMemoryCapability: (capability) => {
                 if (!hasKind(record.kind, "memory")) {
                   throwRegistrationError("only memory plugins can register a memory capability");
@@ -2447,6 +2683,7 @@ export function createPluginRegistry(registryParams: PluginRegistryParams) {
   };
 
   const rollbackPluginGlobalSideEffects = (pluginId: string) => {
+    deactivatePluginSideEffectGuards(pluginId);
     if (registryParams.activateGlobalSideEffects === false) {
       return;
     }

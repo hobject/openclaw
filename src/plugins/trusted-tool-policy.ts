@@ -1,8 +1,11 @@
+import { isPlainObject } from "../infra/plain-object.js";
 import type {
   PluginHookBeforeToolCallEvent,
   PluginHookBeforeToolCallResult,
   PluginHookToolContext,
 } from "./hook-types.js";
+import { getPluginSessionExtensionSync } from "./host-hook-state.js";
+import type { PluginJsonValue } from "./host-hooks.js";
 import { getActivePluginRegistry } from "./runtime.js";
 
 export async function runTrustedToolPolicies(
@@ -13,8 +16,30 @@ export async function runTrustedToolPolicies(
   let adjustedParams = event.params;
   let hasAdjustedParams = false;
   let approval: PluginHookBeforeToolCallResult["requireApproval"];
+  const sessionExtensionCache = new Map<string, PluginJsonValue | undefined>();
   for (const registration of policies) {
-    const decision = await registration.policy.evaluate({ ...event, params: adjustedParams }, ctx);
+    const policyCtx: PluginHookToolContext = {
+      ...ctx,
+      // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Plugin callers type JSON reads by namespace.
+      getSessionExtension: <T extends PluginJsonValue = PluginJsonValue>(namespace: string) => {
+        const normalizedNamespace = namespace.trim();
+        const cacheKey = JSON.stringify([registration.pluginId, normalizedNamespace]);
+        if (sessionExtensionCache.has(cacheKey)) {
+          return sessionExtensionCache.get(cacheKey) as T | undefined;
+        }
+        const value = getPluginSessionExtensionSync<T>({
+          pluginId: registration.pluginId,
+          sessionKey: ctx.sessionKey,
+          namespace: normalizedNamespace,
+        });
+        sessionExtensionCache.set(cacheKey, value);
+        return value;
+      },
+    };
+    const decision = await registration.policy.evaluate(
+      { ...event, params: adjustedParams },
+      policyCtx,
+    );
     if (!decision) {
       continue;
     }
@@ -36,12 +61,19 @@ export async function runTrustedToolPolicies(
     // pipeline) — it does NOT short-circuit the policy chain. Params and
     // approvals are remembered so later trusted policies can still inspect or
     // block the final call.
-    if ("params" in decision && decision.params) {
+    if ("params" in decision && isPlainObject(decision.params)) {
+      // Guard against buggy trusted policies returning non-object params
+      // (string/array/primitive). The downstream tool runtime + before_tool_call
+      // hooks expect a plain Record, so propagating a non-object would break
+      // tool execution; ignore the rewrite instead.
       adjustedParams = decision.params;
       hasAdjustedParams = true;
     }
     if ("requireApproval" in decision && decision.requireApproval && !approval) {
-      approval = decision.requireApproval;
+      approval = {
+        ...decision.requireApproval,
+        pluginId: registration.pluginId,
+      };
     }
   }
   if (!hasAdjustedParams && !approval) {

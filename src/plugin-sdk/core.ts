@@ -50,6 +50,8 @@ export type {
   PluginCommandContext,
   PluginCommandResult,
   PluginAgentEventSubscriptionRegistration,
+  PluginAgentEventEmitParams,
+  PluginAgentEventEmitResult,
   PluginAgentTurnPrepareEvent,
   PluginAgentTurnPrepareResult,
   PluginControlUiDescriptor,
@@ -66,6 +68,12 @@ export type {
   PluginSessionSchedulerJobRegistration,
   PluginSessionExtensionRegistration,
   PluginSessionExtensionProjection,
+  PluginSessionActionContext,
+  PluginSessionActionRegistration,
+  PluginSessionActionResult,
+  PluginSessionAttachmentParams,
+  PluginSessionAttachmentResult,
+  PluginSessionTurnScheduleParams,
   PluginToolMetadataRegistration,
   PluginTrustedToolPolicyRegistration,
   PluginLogger,
@@ -116,6 +124,13 @@ export type {
 } from "./plugin-entry.js";
 export type { ProviderRuntimeModel } from "../plugins/provider-runtime-model.types.js";
 export type { OpenClawPluginToolContext, OpenClawPluginToolFactory } from "../plugins/types.js";
+export {
+  HOST_RUNTIME_NAMESPACE,
+  type HostRuntimeNamespace,
+  type HostRuntimeNamespaceKey,
+  type HostRuntimeNamespaceMap,
+  type HostRuntimeRunContext,
+} from "../plugins/host-runtime-namespace.js";
 export type {
   MemoryPluginCapability,
   MemoryPluginPublicArtifact,

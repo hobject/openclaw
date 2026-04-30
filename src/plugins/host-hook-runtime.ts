@@ -1,7 +1,8 @@
-import type { AgentEventPayload } from "../infra/agent-events.js";
+import { type AgentEventPayload, getAgentRunContext } from "../infra/agent-events.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 import { resolveGlobalSingleton } from "../shared/global-singleton.js";
 import { normalizeOptionalString } from "../shared/string-coerce.js";
+import { withPluginHostCleanupTimeout } from "./host-hook-cleanup-timeout.js";
 import {
   isPluginJsonValue,
   type PluginHostCleanupReason,
@@ -11,6 +12,14 @@ import {
   type PluginSessionSchedulerJobHandle,
   type PluginSessionSchedulerJobRegistration,
 } from "./host-hooks.js";
+import {
+  assertHostRuntimeNamespace,
+  HOST_RUNTIME_NAMESPACE,
+  type HostRuntimeNamespaceKey,
+  type HostRuntimeNamespaceMap,
+  type HostRuntimeRunContext,
+  isReservedHostRuntimeNamespace,
+} from "./host-runtime-namespace.js";
 import type { PluginRegistry } from "./registry-types.js";
 
 type PluginRunContextNamespaces = Map<string, PluginJsonValue>;
@@ -33,6 +42,7 @@ type PluginHostRuntimeState = {
 
 const PLUGIN_HOST_RUNTIME_STATE_KEY = Symbol.for("openclaw.pluginHostRuntimeState");
 const CLOSED_RUN_IDS_MAX = 512;
+export const PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS = 5_000;
 const log = createSubsystemLogger("plugins/host-hooks");
 
 function getPluginHostRuntimeState(): PluginHostRuntimeState {
@@ -83,6 +93,91 @@ function trackAgentEventHandler(runId: string, pending: Promise<void>): void {
   });
 }
 
+function waitForTerminalEventHandlers(params: {
+  runId: string;
+  pendingHandlers: Set<Promise<void>>;
+}): Promise<void> {
+  const { pendingHandlers, runId } = params;
+  if (pendingHandlers.size === 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const timeout = setTimeout(() => {
+      log.warn(
+        `plugin terminal event cleanup timed out for run ${runId}; clearing run context with ${pendingHandlers.size} handler(s) still pending`,
+      );
+      resolveOnce();
+    }, PLUGIN_TERMINAL_EVENT_CLEANUP_WAIT_MS);
+    timeout.unref?.();
+
+    function resolveOnce() {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timeout);
+      resolve();
+    }
+
+    void Promise.allSettled(pendingHandlers).then(resolveOnce);
+  });
+}
+
+function buildHostRuntimeSnapshot(runId: string | undefined): HostRuntimeRunContext | undefined {
+  if (!runId) {
+    return undefined;
+  }
+  const ctx = getAgentRunContext(runId);
+  if (!ctx) {
+    return undefined;
+  }
+  // Deep-copy the open-subagent list so mutating the returned snapshot cannot
+  // disturb the live host run state. `lastSubagentSettledAt` and `parentRunId`
+  // are immutable scalars and pass through directly.
+  const snapshot: HostRuntimeRunContext = {
+    openSubagentRunIds: Array.from(ctx.openSubagentRunIds ?? []),
+    ...(ctx.lastSubagentSettledAt !== undefined
+      ? { lastSubagentSettledAt: ctx.lastSubagentSettledAt }
+      : {}),
+    ...(ctx.parentRunId ? { parentRunId: ctx.parentRunId } : {}),
+  };
+  return snapshot;
+}
+
+/**
+ * Materialise a host-owned run-context snapshot for the given namespace.
+ * Returns `undefined` when no run is registered for `runId`. The result is
+ * always a fresh value — callers may safely retain it without leaking
+ * references into live runtime state.
+ */
+export function resolveHostRunContextSnapshot<K extends HostRuntimeNamespaceKey>(
+  runId: string | undefined,
+  namespace: K,
+): HostRuntimeNamespaceMap[K] | undefined {
+  assertHostRuntimeNamespace(namespace);
+  if (namespace === HOST_RUNTIME_NAMESPACE) {
+    return buildHostRuntimeSnapshot(runId) as HostRuntimeNamespaceMap[K] | undefined;
+  }
+  // Defensive: assertHostRuntimeNamespace narrows namespace, so this branch is
+  // unreachable, but keeping it guards against future namespaces being added
+  // without a matching builder.
+  return undefined;
+}
+
+/**
+ * Build a `getHostRunContext` getter bound to `runId`. Always returns a
+ * function (never undefined) so consumers can attach it unconditionally to
+ * the contexts they construct; the function returns `undefined` when no run
+ * id is in scope.
+ */
+export function createHostRunContextGetter(
+  runId: string | undefined,
+): <K extends HostRuntimeNamespaceKey>(namespace: K) => HostRuntimeNamespaceMap[K] | undefined {
+  return <K extends HostRuntimeNamespaceKey>(namespace: K) =>
+    resolveHostRunContextSnapshot(runId, namespace);
+}
+
 function getPluginRunContextNamespaces(params: {
   runId: string;
   pluginId: string;
@@ -112,6 +207,12 @@ export function setPluginRunContext(params: {
   const runId = normalizeOptionalString(params.patch.runId);
   const namespace = normalizeNamespace(params.patch.namespace);
   if (!runId || !namespace) {
+    return false;
+  }
+  if (isReservedHostRuntimeNamespace(namespace)) {
+    log.warn(
+      `plugin run-context write rejected (host-reserved namespace): plugin=${params.pluginId} namespace=${namespace}`,
+    );
     return false;
   }
   if (isPluginRunClosed(runId)) {
@@ -151,6 +252,12 @@ export function getPluginRunContext<T extends PluginJsonValue = PluginJsonValue>
   const runId = normalizeOptionalString(params.get.runId);
   const namespace = normalizeNamespace(params.get.namespace);
   if (!runId || !namespace) {
+    return undefined;
+  }
+  // Host-reserved namespaces are addressed via getHostRunContext; the plugin
+  // run-context map never contains them, so return undefined eagerly to keep
+  // the read path symmetric with the write rejection.
+  if (isReservedHostRuntimeNamespace(namespace)) {
     return undefined;
   }
   const value = getPluginRunContextNamespaces({
@@ -273,7 +380,10 @@ export function dispatchPluginAgentEventSubscriptions(params: {
     const pendingForRun =
       getPluginHostRuntimeState().pendingAgentEventHandlersByRunId.get(params.event.runId) ??
       new Set(pendingHandlers);
-    void Promise.allSettled(pendingForRun).then(() => {
+    void waitForTerminalEventHandlers({
+      runId: params.event.runId,
+      pendingHandlers: pendingForRun,
+    }).then(() => {
       clearPluginRunContext({ runId: params.event.runId });
     });
   }
@@ -360,6 +470,10 @@ export function getPluginSessionSchedulerJobGeneration(params: {
   return record.generation;
 }
 
+export function makePluginSessionSchedulerJobKey(pluginId: string, jobId: string): string {
+  return JSON.stringify([pluginId, jobId]);
+}
+
 export async function cleanupPluginSessionSchedulerJobs(params: {
   pluginId?: string;
   reason: PluginHostCleanupReason;
@@ -371,6 +485,7 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
     generation?: number;
   }[];
   preserveJobIds?: ReadonlySet<string>;
+  excludeJobKeys?: ReadonlySet<string>;
 }): Promise<Array<{ pluginId: string; hookId: string; error: unknown }>> {
   const state = getPluginHostRuntimeState();
   const failures: Array<{ pluginId: string; hookId: string; error: unknown }> = [];
@@ -406,25 +521,30 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
         continue;
       }
       const preserveJob = params.preserveJobIds?.has(jobId) ?? false;
-      if (
-        preserveJob &&
-        (record.generation === undefined || liveGeneration === record.generation)
-      ) {
+      if (preserveJob) {
+        // preserveJobIds means "do not run cleanup at all" — even across
+        // generation mismatches. The generation-matched deletion below would
+        // otherwise still call the OLD cleanup callback, which can remove
+        // external scheduled jobs (e.g. cron.remove) and break the live
+        // newer-generation registration that took over this jobId.
         continue;
       }
       // A newer generation may already own this id. The old cleanup callback can
       // still release plugin-owned resources, while deletion below is generation
       // matched so it cannot remove the newer live record.
+      const hookId = `scheduler:${jobId}`;
       try {
-        await record.job.cleanup?.({
-          reason: params.reason,
-          sessionKey,
-          jobId,
-        });
+        await withPluginHostCleanupTimeout(hookId, () =>
+          record.job.cleanup?.({
+            reason: params.reason,
+            sessionKey,
+            jobId,
+          }),
+        );
       } catch (error) {
         failures.push({
           pluginId: record.pluginId,
-          hookId: `scheduler:${jobId}`,
+          hookId,
           error,
         });
         continue;
@@ -448,16 +568,25 @@ export async function cleanupPluginSessionSchedulerJobs(params: {
       if (params.sessionKey && record.job.sessionKey !== params.sessionKey) {
         continue;
       }
+      if (params.excludeJobKeys?.has(makePluginSessionSchedulerJobKey(pluginId, jobId))) {
+        continue;
+      }
+      if (params.preserveJobIds?.has(jobId)) {
+        continue;
+      }
+      const hookId = `scheduler:${jobId}`;
       try {
-        await record.job.cleanup?.({
-          reason: params.reason,
-          sessionKey: record.job.sessionKey,
-          jobId,
-        });
+        await withPluginHostCleanupTimeout(hookId, () =>
+          record.job.cleanup?.({
+            reason: params.reason,
+            sessionKey: record.job.sessionKey,
+            jobId,
+          }),
+        );
       } catch (error) {
         failures.push({
           pluginId,
-          hookId: `scheduler:${jobId}`,
+          hookId,
           error,
         });
         continue;

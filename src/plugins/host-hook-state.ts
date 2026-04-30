@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { getRuntimeConfig } from "../config/config.js";
 import { loadSessionStore, updateSessionStore, type SessionEntry } from "../config/sessions.js";
 import { resolveAgentMainSessionKey } from "../config/sessions/main-session.js";
 import { resolveStorePath } from "../config/sessions/paths.js";
@@ -26,8 +27,10 @@ import {
   type PluginNextTurnInjectionEnqueueResult,
   type PluginNextTurnInjectionRecord,
   type PluginSessionExtensionProjection,
+  type PluginSessionExtensionRegistration,
 } from "./host-hooks.js";
 import { getActivePluginRegistry } from "./runtime.js";
+import { normalizeSessionEntrySlotKey } from "./session-entry-slot-keys.js";
 
 const log = createSubsystemLogger("plugins/host-hook-state");
 const PROJECTION_FAILED = Symbol("plugin-session-extension-projection-failed");
@@ -69,6 +72,8 @@ function isPluginNextTurnInjectionRecord(value: unknown): value is PluginNextTur
       (typeof candidate.ttlMs === "number" &&
         Number.isFinite(candidate.ttlMs) &&
         candidate.ttlMs >= 0)) &&
+    (candidate.priority === undefined ||
+      (typeof candidate.priority === "number" && Number.isFinite(candidate.priority))) &&
     (candidate.idempotencyKey === undefined || typeof candidate.idempotencyKey === "string")
   );
 }
@@ -163,14 +168,17 @@ function buildSessionStoreScanTargets(params: {
   return [...targets];
 }
 
-function loadPluginHostHookSessionEntry(params: { cfg: OpenClawConfig; sessionKey: string }): {
+function loadPluginHostHookSessionEntry(
+  params: { cfg?: OpenClawConfig; sessionKey: string } | string,
+): {
   storePath: string;
   entry?: SessionEntry;
   canonicalKey: string;
   storeKey: string;
 } {
-  const key = normalizeOptionalString(params.sessionKey) ?? "";
-  const cfg = params.cfg;
+  const key =
+    normalizeOptionalString(typeof params === "string" ? params : params.sessionKey) ?? "";
+  const cfg = typeof params === "string" ? getRuntimeConfig() : (params.cfg ?? getRuntimeConfig());
   const canonicalKey = resolveSessionStoreKey({ cfg, sessionKey: key });
   const agentId = resolveSessionStoreAgentId(cfg, canonicalKey);
   const scanTargets = buildSessionStoreScanTargets({ cfg, key, canonicalKey, agentId });
@@ -221,6 +229,10 @@ function toPluginNextTurnInjectionRecord(params: {
     text: params.injection.text,
     idempotencyKey: params.injection.idempotencyKey?.trim() || undefined,
     placement: params.injection.placement ?? "prepend_context",
+    priority:
+      typeof params.injection.priority === "number" && Number.isFinite(params.injection.priority)
+        ? params.injection.priority
+        : undefined,
     ttlMs: params.injection.ttlMs,
     createdAt: params.now,
     metadata: params.injection.metadata,
@@ -228,7 +240,7 @@ function toPluginNextTurnInjectionRecord(params: {
 }
 
 export async function enqueuePluginNextTurnInjection(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   pluginId: string;
   pluginName?: string;
   injection: PluginNextTurnInjection;
@@ -275,7 +287,16 @@ export async function enqueuePluginNextTurnInjection(params: {
   ) {
     return { enqueued: false, id: "", sessionKey };
   }
-  const loaded = loadPluginHostHookSessionEntry({ cfg: params.cfg, sessionKey });
+  if (
+    params.injection.priority !== undefined &&
+    (typeof params.injection.priority !== "number" || !Number.isFinite(params.injection.priority))
+  ) {
+    return { enqueued: false, id: "", sessionKey };
+  }
+  const loaded = loadPluginHostHookSessionEntry({
+    cfg: params.cfg ?? getRuntimeConfig(),
+    sessionKey,
+  });
   if (!loaded.entry) {
     return { enqueued: false, id: "", sessionKey };
   }
@@ -324,7 +345,7 @@ export async function enqueuePluginNextTurnInjection(params: {
 }
 
 export async function drainPluginNextTurnInjections(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   sessionKey?: string;
   now?: number;
 }): Promise<PluginNextTurnInjectionRecord[]> {
@@ -332,7 +353,8 @@ export async function drainPluginNextTurnInjections(params: {
   if (!sessionKey) {
     return [];
   }
-  const loaded = loadPluginHostHookSessionEntry({ cfg: params.cfg, sessionKey });
+  const cfg = params.cfg ?? getRuntimeConfig();
+  const loaded = loadPluginHostHookSessionEntry({ cfg, sessionKey });
   if (!loaded.entry) {
     return [];
   }
@@ -359,7 +381,7 @@ export async function drainPluginNextTurnInjections(params: {
     );
     const drained: PluginNextTurnInjectionRecord[] = [];
     for (const [pluginId, entries] of Object.entries(entry.pluginNextTurnInjections)) {
-      if (!activePluginIds.has(pluginId) || !isPluginPromptInjectionEnabled(params.cfg, pluginId)) {
+      if (!activePluginIds.has(pluginId) || !isPluginPromptInjectionEnabled(cfg, pluginId)) {
         continue;
       }
       // Guard against malformed/hand-edited persisted state — a non-array value
@@ -372,7 +394,10 @@ export async function drainPluginNextTurnInjections(params: {
       );
       drained.push(...liveEntries);
     }
-    drained.sort((left, right) => left.createdAt - right.createdAt);
+    drained.sort((left, right) => {
+      const byPriority = (right.priority ?? 0) - (left.priority ?? 0);
+      return byPriority !== 0 ? byPriority : left.createdAt - right.createdAt;
+    });
     // A drain is the consume boundary for this session queue. Inactive plugin
     // records are stale owner state and are discarded with expired records.
     delete entry.pluginNextTurnInjections;
@@ -383,8 +408,27 @@ export async function drainPluginNextTurnInjections(params: {
   });
 }
 
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Session-extension JSON reads are caller-typed by namespace.
+export function getPluginSessionExtensionSync<T extends PluginJsonValue = PluginJsonValue>(params: {
+  pluginId: string;
+  sessionKey?: string;
+  namespace: string;
+}): T | undefined {
+  const pluginId = params.pluginId.trim();
+  const sessionKey = params.sessionKey?.trim();
+  const namespace = normalizeNamespace(params.namespace);
+  if (!pluginId || !sessionKey || !namespace) {
+    return undefined;
+  }
+  const loaded = loadPluginHostHookSessionEntry(sessionKey);
+  const value = loaded.entry?.pluginExtensions?.[pluginId]?.[namespace] as
+    | PluginJsonValue
+    | undefined;
+  return value === undefined ? undefined : (copyJsonValue(value) as T);
+}
+
 export async function drainPluginNextTurnInjectionContext(params: {
-  cfg: OpenClawConfig;
+  cfg?: OpenClawConfig;
   sessionKey?: string;
   now?: number;
 }): Promise<PluginAgentTurnPrepareResult & { queuedInjections: PluginNextTurnInjectionRecord[] }> {
@@ -419,10 +463,10 @@ export async function patchPluginSessionExtension(params: {
   }
   const nextPluginValue = params.value as PluginJsonValue;
   const registry = getActivePluginRegistry();
-  const registered = (registry?.sessionExtensions ?? []).some(
+  const registration = (registry?.sessionExtensions ?? []).find(
     (entry) => entry.pluginId === pluginId && entry.extension.namespace === namespace,
   );
-  if (!registered) {
+  if (!registration) {
     return { ok: false, error: `unknown plugin session extension: ${pluginId}/${namespace}` };
   }
   const loaded = loadPluginHostHookSessionEntry({ cfg: params.cfg, sessionKey: params.sessionKey });
@@ -430,6 +474,18 @@ export async function patchPluginSessionExtension(params: {
     return { ok: false, error: `unknown session key: ${params.sessionKey}` };
   }
   const canonicalKey = loaded.canonicalKey ?? params.sessionKey;
+  // Promote the projected value into a top-level SessionEntry slot when the
+  // extension opted in via `sessionEntrySlotKey`. The slot is a READ-ONLY
+  // mirror — writes still go through patchSessionExtension; the host
+  // overwrites the slot value on every patch and clears it on unset.
+  const rawSlotKey = normalizeOptionalString(registration.extension.sessionEntrySlotKey);
+  const normalizedSlotKey = rawSlotKey ? normalizeSessionEntrySlotKey(rawSlotKey) : undefined;
+  if (normalizedSlotKey?.ok === false) {
+    log.warn(
+      `plugin session extension slot promotion skipped for ${pluginId}/${namespace}: ${normalizedSlotKey.error}`,
+    );
+  }
+  const slotKey = normalizedSlotKey?.ok === true ? normalizedSlotKey.key : undefined;
   const nextValue = await updateSessionStore(loaded.storePath, (store) => {
     const entry = store[loaded.storeKey];
     if (!entry) {
@@ -452,10 +508,60 @@ export async function patchPluginSessionExtension(params: {
     } else {
       delete entry.pluginExtensions;
     }
+    if (slotKey) {
+      const projected = projectSessionExtensionValueForSlot({
+        registration,
+        sessionKey: canonicalKey,
+        sessionId: entry.sessionId,
+        nextValue: params.unset === true ? undefined : nextPluginValue,
+      });
+      const entryRecord = entry as Record<string, unknown>;
+      if (projected === undefined) {
+        delete entryRecord[slotKey];
+      } else {
+        entryRecord[slotKey] = projected;
+      }
+    }
     entry.updatedAt = Date.now();
     return pluginState[namespace] as PluginJsonValue | undefined;
   });
   return { ok: true, key: canonicalKey, value: nextValue };
+}
+
+/**
+ * Resolve the value that should be mirrored to `SessionEntry[slotKey]` for a
+ * promoted session-extension namespace. Failures are swallowed (logged via
+ * the caller's projection guard) so a misbehaving projector cannot block the
+ * primary patch from being persisted.
+ */
+function projectSessionExtensionValueForSlot(params: {
+  registration: { pluginId: string; extension: PluginSessionExtensionRegistration };
+  sessionKey: string;
+  sessionId?: string;
+  nextValue: PluginJsonValue | undefined;
+}): PluginJsonValue | undefined {
+  if (params.nextValue === undefined) {
+    return undefined;
+  }
+  const projected = projectSessionExtensionValue({
+    pluginId: params.registration.pluginId,
+    namespace: params.registration.extension.namespace,
+    project: params.registration.extension.project,
+    sessionKey: params.sessionKey,
+    sessionId: params.sessionId,
+    state: params.nextValue,
+  });
+  if (projected === PROJECTION_FAILED) {
+    return undefined;
+  }
+  if (isPromiseLike(projected)) {
+    discardUnexpectedPromiseProjection(projected);
+    return undefined;
+  }
+  if (projected === undefined || !isPluginJsonValue(projected)) {
+    return undefined;
+  }
+  return copyJsonValue(projected);
 }
 
 export async function projectPluginSessionExtensions(params: {

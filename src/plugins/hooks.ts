@@ -79,6 +79,8 @@ import type {
   PluginHookBeforeInstallEvent,
   PluginHookBeforeInstallResult,
 } from "./hook-types.js";
+import { getPluginSessionExtensionSync } from "./host-hook-state.js";
+import type { PluginJsonValue } from "./host-hooks.js";
 
 // Re-export types for consumers
 export type {
@@ -191,6 +193,10 @@ type ModifyingHookPolicy<K extends PluginHookName, TResult> = {
   shouldStop?: (result: TResult) => boolean;
   terminalLabel?: string;
   onTerminal?: (params: { hookName: K; pluginId: string; result: TResult }) => void;
+  mapContext?: (
+    ctx: Parameters<NonNullable<PluginHookRegistration<K>["handler"]>>[1],
+    registration: PluginHookRegistration<K>,
+  ) => Parameters<NonNullable<PluginHookRegistration<K>["handler"]>>[1];
 };
 
 export type PluginTargetedInboundClaimOutcome =
@@ -332,13 +338,18 @@ export function createHookRunner(
           left: acc.reason,
           right: next.reason,
         }),
+        ...((acc.retry ?? next.retry) ? { retry: acc.retry ?? next.retry } : {}),
       };
     }
     if (acc?.action === "revise") {
       return acc;
     }
     if (next.action === "revise") {
-      return { action: "revise", reason: next.reason };
+      return {
+        action: "revise",
+        reason: next.reason,
+        ...(next.retry ? { retry: next.retry } : {}),
+      };
     }
     return next.action === "continue" ? { action: "continue", reason: next.reason } : (acc ?? next);
   };
@@ -514,8 +525,9 @@ export function createHookRunner(
 
     for (const hook of hooks) {
       try {
+        const hookContext = policy.mapContext ? policy.mapContext(ctx, hook) : ctx;
         const handler = hook.handler as (event: unknown, ctx: unknown) => Promise<TResult>;
-        const promise = Promise.resolve(handler(event, ctx));
+        const promise = Promise.resolve(handler(event, hookContext));
         const timeoutMs = getModifyingHookTimeoutMs(hookName, hook);
         const handlerResult = timeoutMs ? await withHookTimeout(promise, timeoutMs) : await promise;
 
@@ -1032,6 +1044,28 @@ export function createHookRunner(
         },
         shouldStop: (result) => result.block === true,
         terminalLabel: "block=true",
+        mapContext: (baseCtx, reg) => {
+          const sessionExtensionCache = new Map<string, PluginJsonValue | undefined>();
+          return {
+            ...baseCtx,
+            // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Plugin callers type JSON reads by namespace.
+            getSessionExtension: <T extends PluginJsonValue = PluginJsonValue>(
+              namespace: string,
+            ) => {
+              const normalizedNamespace = namespace.trim();
+              if (sessionExtensionCache.has(normalizedNamespace)) {
+                return sessionExtensionCache.get(normalizedNamespace) as T | undefined;
+              }
+              const extension = getPluginSessionExtensionSync<T>({
+                pluginId: reg.pluginId,
+                sessionKey: baseCtx.sessionKey,
+                namespace: normalizedNamespace,
+              });
+              sessionExtensionCache.set(normalizedNamespace, extension);
+              return extension;
+            },
+          };
+        },
       },
     );
   }

@@ -30,12 +30,14 @@ import type {
   PluginHookMessageSendingResult,
   PluginHookMessageSentEvent,
 } from "./hook-message.types.js";
+import type { PluginJsonValue } from "./host-hook-json.js";
 import type {
   PluginAgentTurnPrepareEvent,
   PluginAgentTurnPrepareResult,
   PluginHeartbeatPromptContributionEvent,
   PluginHeartbeatPromptContributionResult,
 } from "./host-hook-turn-types.js";
+import type { HostRuntimeNamespaceKey, HostRuntimeNamespaceMap } from "./host-runtime-namespace.js";
 
 export type {
   PluginHookBeforeAgentStartEvent,
@@ -299,6 +301,11 @@ export type PluginHookBeforeAgentFinalizeResult = {
    */
   action?: "continue" | "revise" | "finalize";
   reason?: string;
+  retry?: {
+    instruction: string;
+    idempotencyKey?: string;
+    maxAttempts?: number;
+  };
 };
 
 export type PluginHookBeforeCompactionEvent = {
@@ -398,6 +405,18 @@ export type PluginHookToolContext = {
   trace?: DiagnosticTraceContext;
   toolName: string;
   toolCallId?: string;
+  /**
+   * Read a host-owned snapshot from the run context for this run. Returns
+   * `undefined` when no `runId` is present or when the run has been closed.
+   * Plugins may not write `_host.*` namespaces — see {@link HostRuntimeNamespaceMap}.
+   */
+  getHostRunContext?: <K extends HostRuntimeNamespaceKey>(
+    namespace: K,
+  ) => HostRuntimeNamespaceMap[K] | undefined;
+  // oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- Plugin callers type JSON reads by namespace.
+  getSessionExtension?: <T extends PluginJsonValue = PluginJsonValue>(
+    namespace: string,
+  ) => T | undefined;
 };
 
 export type PluginHookBeforeToolCallEvent = {
@@ -405,6 +424,13 @@ export type PluginHookBeforeToolCallEvent = {
   params: Record<string, unknown>;
   runId?: string;
   toolCallId?: string;
+  /**
+   * Optional destination paths the host derived from `params` for well-known
+   * tool envelopes (e.g. `apply_patch`). When present, plugins can rely on
+   * this list rather than re-parsing the envelope. Absent for tools the host
+   * does not know how to derive paths for.
+   */
+  derivedPaths?: readonly string[];
 };
 
 export const PluginApprovalResolutions = {
