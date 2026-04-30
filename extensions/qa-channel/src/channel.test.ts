@@ -56,6 +56,14 @@ function createMockQaRuntime(params?: {
           sessionUpdatedAt.set(sessionKey, Date.now());
         },
       },
+      mentions: {
+        buildMentionRegexes(...names: string[]) {
+          return names.map((name) => new RegExp(`\\b${name}\\b`, "iu"));
+        },
+        matchesMentionPatterns(text: string, regexes: RegExp[]) {
+          return regexes.some((regex) => regex.test(text));
+        },
+      },
       reply: {
         resolveEnvelopeFormatOptions() {
           return {};
@@ -196,6 +204,40 @@ describe("qa-channel plugin", () => {
       await harness.stop();
     }
   });
+
+  it(
+    "roundtrips inbound channel thread traffic through the qa bus",
+    { timeout: 20_000 },
+    async () => {
+      const harness = await startQaChannelTestHarness({ allowFrom: ["*"] });
+
+      try {
+        const thread = harness.state.createThread({
+          conversationId: "qa-room",
+          title: "QA thread",
+        });
+        harness.state.addInboundMessage({
+          conversation: { id: "qa-room", kind: "channel", title: "QA Room" },
+          senderId: "alice",
+          senderName: "Alice",
+          text: "thread hello",
+          threadId: thread.id,
+          threadTitle: thread.title,
+        });
+
+        const outbound = await harness.state.waitFor({
+          kind: "message-text",
+          textIncludes: "qa-echo: thread hello",
+          direction: "outbound",
+          timeoutMs: 15_000,
+        });
+        expect("text" in outbound && outbound.text).toContain("qa-echo: thread hello");
+        expect("threadId" in outbound && outbound.threadId).toBe(thread.id);
+      } finally {
+        await harness.stop();
+      }
+    },
+  );
 
   it("stages inbound image attachments into agent media payload", { timeout: 20_000 }, async () => {
     let dispatchedCtx: Record<string, unknown> | null = null;
