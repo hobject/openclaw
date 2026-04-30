@@ -285,6 +285,11 @@ describe("Cron issue regressions", () => {
     expect(storedJob?.schedule).toEqual(
       expect.objectContaining({ kind: "cron", expr: "0 * * * *", tz: "UTC" }),
     );
+    const liveJob = cron.getJob(disabledJob.id);
+    expect(liveJob?.enabled).toBe(false);
+    expect(liveJob?.schedule).toEqual(
+      expect.objectContaining({ kind: "cron", expr: "0 * * * *", tz: "UTC" }),
+    );
 
     await writeCronStoreSnapshot(store.storePath, [
       {
