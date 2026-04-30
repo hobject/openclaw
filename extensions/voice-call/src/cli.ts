@@ -5,7 +5,11 @@ import { format } from "node:util";
 import type { Command } from "commander";
 import { normalizeOptionalLowercaseString } from "openclaw/plugin-sdk/text-runtime";
 import { sleep } from "../api.js";
-import { validateProviderConfig, type VoiceCallConfig } from "./config.js";
+import {
+  normalizeResolvedVoiceCallPhoneNumber,
+  validateProviderConfig,
+  type VoiceCallConfig,
+} from "./config.js";
 import type { VoiceCallRuntime } from "./runtime.js";
 import { resolveUserPath } from "./utils.js";
 import {
@@ -297,7 +301,7 @@ export function registerVoiceCallCli(params: {
     )
     .action(async (options: { message: string; to?: string; mode?: string }) => {
       const rt = await ensureRuntime();
-      const to = options.to ?? rt.config.toNumber;
+      const to = options.to ?? normalizeResolvedVoiceCallPhoneNumber(rt.config.toNumber);
       if (!to) {
         throw new Error("Missing --to and no toNumber configured");
       }
