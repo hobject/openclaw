@@ -22,6 +22,7 @@ const writeBackfillDiaryEntries = vi.hoisted(() => vi.fn());
 const removeBackfillDiaryEntries = vi.hoisted(() => vi.fn());
 const removeGroundedShortTermCandidates = vi.hoisted(() => vi.fn());
 const repairDreamingArtifacts = vi.hoisted(() => vi.fn());
+const SESSION_SUMMARY_DAILY_MEMORY_SENTINEL = "<!-- openclaw:session-memory-summary -->";
 
 vi.mock("../../config/config.js", () => ({
   getRuntimeConfig,
@@ -361,8 +362,8 @@ describe("doctor.memory.status", () => {
           version: 1,
           updatedAt: recentIso,
           entries: {
-            "memory:memory/2026-04-03.md:1:2": {
-              path: "memory/2026-04-03.md",
+            "memory:memory/2026-04-03-reset-summary.md:1:2": {
+              path: "memory/2026-04-03-reset-summary.md",
               startLine: 1,
               endLine: 2,
               snippet: "Emma prefers shorter, lower-pressure check-ins.",
@@ -381,6 +382,16 @@ describe("doctor.memory.status", () => {
               recallCount: 9,
               dailyCount: 5,
               promotedAt: recentIso,
+            },
+            "memory:memory/dreaming/2026-04-05.md:1:2": {
+              path: "memory/dreaming/2026-04-05.md",
+              startLine: 1,
+              endLine: 2,
+              snippet: "Generated dreaming report that should stay excluded.",
+              source: "memory",
+              recallCount: 4,
+              dailyCount: 2,
+              promotedAt: undefined,
             },
           },
         },
@@ -430,13 +441,17 @@ describe("doctor.memory.status", () => {
           version: 1,
           updatedAt: recentIso,
           entries: {
-            "memory:memory/2026-04-03.md:1:2": {
+            "memory:memory/2026-04-03-reset-summary.md:1:2": {
               lightHits: 2,
               remHits: 3,
             },
             "memory:memory/2026-04-02.md:1:2": {
               lightHits: 9,
               remHits: 9,
+            },
+            "memory:memory/dreaming/2026-04-05.md:1:2": {
+              lightHits: 4,
+              remHits: 4,
             },
           },
         },
@@ -548,7 +563,7 @@ describe("doctor.memory.status", () => {
             promotedToday: 2,
             shortTermEntries: [
               expect.objectContaining({
-                path: "memory/2026-04-03.md",
+                path: "memory/2026-04-03-reset-summary.md",
                 snippet: "Emma prefers shorter, lower-pressure check-ins.",
                 totalSignalCount: 3,
                 lightHits: 2,
@@ -558,7 +573,7 @@ describe("doctor.memory.status", () => {
             ],
             signalEntries: [
               expect.objectContaining({
-                path: "memory/2026-04-03.md",
+                path: "memory/2026-04-03-reset-summary.md",
                 totalSignalCount: 3,
               }),
             ],
@@ -655,6 +670,619 @@ describe("doctor.memory.status", () => {
                 managedCronPresent: false,
               }),
             }),
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("excludes bookkeeping session-summary entries from dreaming status when the sentinel file exists", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-memory-bookkeeping-"));
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    const summaryPath = path.join(workspaceDir, "memory", "2026-04-03-reset-summary.md");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      summaryPath,
+      [
+        "# Session: 2026-04-03 19:30:00 America/Chicago",
+        "",
+        SESSION_SUMMARY_DAILY_MEMORY_SENTINEL,
+        "",
+        "- **Session Key**: agent:main:main",
+        "- **Session ID**: reset-123",
+        "- **Source**: cli",
+        "",
+        "assistant: bookkeeping only",
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-03.md"),
+      "Durable router note.\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            bookkeeping: {
+              path: "memory/2026-04-03-reset-summary.md",
+              source: "memory",
+              snippet: "assistant: bookkeeping only",
+              recallCount: 3,
+              dailyCount: 1,
+            },
+            durable: {
+              path: "memory/2026-04-03.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 1,
+            recallSignalCount: 2,
+            dailySignalCount: 1,
+            totalSignalCount: 3,
+            shortTermEntries: [
+              expect.objectContaining({
+                path: "memory/2026-04-03.md",
+                snippet: "Durable router note.",
+              }),
+            ],
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("excludes deleted bookkeeping session-summary entries with strong markers from dreaming status totals", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-memory-bookkeeping-deleted-"),
+    );
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-03.md"),
+      "Durable router note.\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            bookkeeping: {
+              path: "memory/2026-04-03-session-reset.md",
+              source: "memory",
+              snippet: "# Session: 2026-04-03 10:00:00 UTC",
+              recallCount: 3,
+              dailyCount: 1,
+            },
+            durable: {
+              path: "memory/2026-04-03.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 1,
+            recallSignalCount: 2,
+            dailySignalCount: 1,
+            totalSignalCount: 3,
+            shortTermEntries: [
+              expect.objectContaining({
+                path: "memory/2026-04-03.md",
+                snippet: "Durable router note.",
+              }),
+            ],
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not let snippet-only deleted-summary guesses hide later durable entries for the same missing path", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-memory-bookkeeping-mixed-"),
+    );
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-03.md"),
+      "Durable router note.\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            bookkeeping: {
+              path: "memory/2026-04-03-session-reset.md",
+              source: "memory",
+              snippet: "assistant: bookkeeping only",
+              recallCount: 3,
+              dailyCount: 1,
+            },
+            durable: {
+              path: "memory/2026-04-03-session-reset.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 2,
+            recallSignalCount: 5,
+            dailySignalCount: 2,
+            totalSignalCount: 7,
+            shortTermEntries: expect.arrayContaining([
+              expect.objectContaining({
+                path: "memory/2026-04-03-session-reset.md",
+                snippet: "Durable router note.",
+              }),
+            ]),
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps missing slugged durable entries even when their snippet starts like a transcript", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-memory-missing-transcript-like-"),
+    );
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            durable: {
+              path: "memory/2026-04-03-vendor-pitch.md",
+              source: "memory",
+              snippet: "assistant: follow up with the vendor tomorrow.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 1,
+            recallSignalCount: 2,
+            dailySignalCount: 1,
+            totalSignalCount: 3,
+            shortTermEntries: [
+              expect.objectContaining({
+                path: "memory/2026-04-03-vendor-pitch.md",
+                snippet: "assistant: follow up with the vendor tomorrow.",
+              }),
+            ],
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores nested dated files that the runtime will never treat as short-term memory", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-memory-nested-paths-"));
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.join(workspaceDir, "memory", "archive"), { recursive: true });
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-04.md"),
+      "Durable router note.\n",
+    );
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "archive", "2026-04-03.md"),
+      "Archived note.\n",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            active: {
+              path: "memory/2026-04-04.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+            archived: {
+              path: "memory/archive/2026-04-03.md",
+              source: "memory",
+              snippet: "Archived note.",
+              recallCount: 9,
+              dailyCount: 4,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 1,
+            recallSignalCount: 2,
+            dailySignalCount: 1,
+            totalSignalCount: 3,
+            shortTermEntries: [
+              expect.objectContaining({
+                path: "memory/2026-04-04.md",
+                snippet: "Durable router note.",
+              }),
+            ],
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("excludes canonical daily files whose contents are bookkeeping session summaries", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-memory-bookkeeping-canonical-"),
+    );
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-03.md"),
+      [
+        "# Session: 2026-04-03 19:30:00 America/Chicago",
+        "",
+        SESSION_SUMMARY_DAILY_MEMORY_SENTINEL,
+        "",
+        "- **Session Key**: agent:main:main",
+        "- **Session ID**: reset-123",
+        "- **Source**: cli",
+        "",
+        "assistant: bookkeeping only",
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-04.md"),
+      "Durable router note.\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            bookkeeping: {
+              path: "memory/2026-04-03.md",
+              source: "memory",
+              snippet: "assistant: bookkeeping only",
+              recallCount: 3,
+              dailyCount: 1,
+            },
+            durable: {
+              path: "memory/2026-04-04.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 1,
+            recallSignalCount: 2,
+            dailySignalCount: 1,
+            totalSignalCount: 3,
+            shortTermEntries: [
+              expect.objectContaining({
+                path: "memory/2026-04-04.md",
+                snippet: "Durable router note.",
+              }),
+            ],
           }),
         }),
         undefined,
@@ -818,6 +1446,107 @@ describe("doctor.memory.status", () => {
     } finally {
       readFileSpy.mockRestore();
       await fs.rm(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("does not let basename and memory aliases poison each other's doctor visibility cache", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-memory-alias-cache-"));
+    const storePath = path.join(workspaceDir, "memory", ".dreams", "short-term-recall.json");
+    await fs.mkdir(path.dirname(storePath), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-04-03.md"),
+      "Durable router note.\n",
+      "utf-8",
+    );
+    await fs.writeFile(
+      storePath,
+      `${JSON.stringify(
+        {
+          version: 1,
+          updatedAt: "2026-04-04T00:00:00.000Z",
+          entries: {
+            legacy: {
+              path: "2026-04-03.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 1,
+              dailyCount: 0,
+            },
+            rooted: {
+              path: "memory/2026-04-03.md",
+              source: "memory",
+              snippet: "Durable router note.",
+              recallCount: 2,
+              dailyCount: 1,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`,
+      "utf-8",
+    );
+
+    getRuntimeConfig.mockReturnValue({
+      agents: {
+        defaults: {
+          userTimezone: "America/Los_Angeles",
+          memorySearch: {
+            enabled: true,
+          },
+        },
+        list: [{ id: "main", workspace: workspaceDir }],
+      },
+      plugins: {
+        entries: {
+          "memory-core": {
+            config: {
+              dreaming: {
+                enabled: true,
+              },
+            },
+          },
+        },
+      },
+    } as OpenClawConfig);
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+
+    const close = vi.fn().mockResolvedValue(undefined);
+    getMemorySearchManager.mockResolvedValue({
+      manager: {
+        status: () => ({ provider: "gemini", workspaceDir }),
+        probeEmbeddingAvailability: vi.fn().mockResolvedValue({ ok: true }),
+        close,
+      },
+    });
+
+    const respond = vi.fn();
+    try {
+      await invokeDoctorMemoryStatus(respond);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          dreaming: expect.objectContaining({
+            shortTermCount: 2,
+            recallSignalCount: 3,
+            dailySignalCount: 1,
+            totalSignalCount: 4,
+            shortTermEntries: expect.arrayContaining([
+              expect.objectContaining({
+                path: "2026-04-03.md",
+                snippet: "Durable router note.",
+              }),
+              expect.objectContaining({
+                path: "memory/2026-04-03.md",
+                snippet: "Durable router note.",
+              }),
+            ]),
+          }),
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
     }
   });
 });
@@ -995,14 +1724,18 @@ describe("doctor.memory.dreamDiary", () => {
   it("backfills the dream diary from workspace memory files", async () => {
     const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-dream-diary-backfill-"));
     await fs.mkdir(path.join(workspaceDir, "memory"), { recursive: true });
-    await fs.writeFile(path.join(workspaceDir, "memory", "2026-02-19.md"), "source\n", "utf-8");
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md"),
+      "source\n",
+      "utf-8",
+    );
     await fs.writeFile(path.join(workspaceDir, "DREAMS.md"), "# Dream Diary\n", "utf-8");
     resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
     previewGroundedRemMarkdown.mockResolvedValue({
       scannedFiles: 1,
       files: [
         {
-          path: path.join(workspaceDir, "memory", "2026-02-19.md"),
+          path: path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md"),
           renderedMarkdown: "What Happened\n1. Bunji — partner\n",
         },
       ],
@@ -1018,7 +1751,7 @@ describe("doctor.memory.dreamDiary", () => {
       await invokeDoctorMemoryBackfillDreamDiary(respond);
       expect(previewGroundedRemMarkdown).toHaveBeenCalledWith({
         workspaceDir,
-        inputPaths: [path.join(workspaceDir, "memory", "2026-02-19.md")],
+        inputPaths: [path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md")],
       });
       expect(writeBackfillDiaryEntries).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1045,6 +1778,190 @@ describe("doctor.memory.dreamDiary", () => {
     }
   });
 
+  it("keeps same-day durable summary-style slugged notes as separate backfill entries", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-dream-diary-merge-"));
+    await fs.mkdir(path.join(workspaceDir, "memory"), { recursive: true });
+    await fs.writeFile(path.join(workspaceDir, "memory", "2026-02-19.md"), "canonical\n", "utf-8");
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md"),
+      "summary\n",
+      "utf-8",
+    );
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+    previewGroundedRemMarkdown.mockResolvedValue({
+      scannedFiles: 2,
+      files: [
+        {
+          path: path.join(workspaceDir, "memory", "2026-02-19.md"),
+          renderedMarkdown:
+            "What Happened\n1. Canonical detail\n\nReflections\n1. Canonical reflection\n",
+        },
+        {
+          path: path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md"),
+          renderedMarkdown: "What Happened\n1. Reset detail\n\nReflections\n1. Reset reflection\n",
+        },
+      ],
+    });
+    writeBackfillDiaryEntries.mockResolvedValue({
+      dreamsPath: path.join(workspaceDir, "DREAMS.md"),
+      written: 1,
+      replaced: 0,
+    });
+    const respond = vi.fn();
+
+    try {
+      await invokeDoctorMemoryBackfillDreamDiary(respond);
+      const entries = (
+        writeBackfillDiaryEntries.mock.calls[0]?.[0] as
+          | { entries?: Array<{ isoDay: string; sourcePath?: string; bodyLines: string[] }> }
+          | undefined
+      )?.entries;
+      expect(entries).toEqual([
+        {
+          isoDay: "2026-02-19",
+          sourcePath: path.join(workspaceDir, "memory", "2026-02-19.md"),
+          bodyLines: [
+            "What Happened",
+            "1. Canonical detail",
+            "",
+            "Reflections",
+            "1. Canonical reflection",
+            "",
+          ],
+        },
+        {
+          isoDay: "2026-02-19",
+          sourcePath: path.join(workspaceDir, "memory", "2026-02-19-reset-summary.md"),
+          bodyLines: [
+            "What Happened",
+            "1. Reset detail",
+            "",
+            "Reflections",
+            "1. Reset reflection",
+            "",
+          ],
+        },
+      ]);
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          agentId: "main",
+          action: "backfill",
+          scannedFiles: 2,
+          written: 1,
+          replaced: 0,
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores session-summary bookkeeping files during dream-diary backfill", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-dream-diary-bookkeeping-"),
+    );
+    const memoryDir = path.join(workspaceDir, "memory");
+    const canonicalPath = path.join(memoryDir, "2026-02-19.md");
+    const sessionSummaryPath = path.join(memoryDir, "2026-02-19-session-reset.md");
+    await fs.mkdir(memoryDir, { recursive: true });
+    await fs.writeFile(canonicalPath, "durable\n", "utf-8");
+    await fs.writeFile(
+      sessionSummaryPath,
+      [
+        "# Session: 2026-02-19 10:00:00 America/New_York",
+        "",
+        SESSION_SUMMARY_DAILY_MEMORY_SENTINEL,
+        "",
+        "- **Session Key**: agent:main:main",
+        "- **Session ID**: abc123",
+        "- **Source**: cli",
+        "",
+        "assistant: bookkeeping only",
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+    previewGroundedRemMarkdown.mockResolvedValue({
+      scannedFiles: 1,
+      files: [
+        {
+          path: canonicalPath,
+          renderedMarkdown: "What Happened\n1. Durable detail\n",
+        },
+      ],
+    });
+    writeBackfillDiaryEntries.mockResolvedValue({
+      dreamsPath: path.join(workspaceDir, "DREAMS.md"),
+      written: 1,
+      replaced: 0,
+    });
+    const respond = vi.fn();
+
+    try {
+      await invokeDoctorMemoryBackfillDreamDiary(respond);
+      expect(previewGroundedRemMarkdown).toHaveBeenCalledWith({
+        workspaceDir,
+        inputPaths: [canonicalPath],
+      });
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          agentId: "main",
+          action: "backfill",
+          scannedFiles: 1,
+          written: 1,
+          replaced: 0,
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("surfaces unreadable notes during dream-diary backfill instead of skipping them", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-dream-diary-unreadable-"));
+    const memoryDir = path.join(workspaceDir, "memory");
+    const readablePath = path.join(memoryDir, "2026-02-19.md");
+    const unreadablePath = path.join(memoryDir, "2026-02-20.md");
+    await fs.mkdir(memoryDir, { recursive: true });
+    await fs.writeFile(readablePath, "durable\n", "utf-8");
+    await fs.writeFile(unreadablePath, "blocked\n", "utf-8");
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+    const respond = vi.fn();
+    const originalOpen = fs.open.bind(fs);
+    const openFile = vi.spyOn(fs, "open").mockImplementation(async (target, flags, mode) => {
+      const resolvedTarget =
+        typeof target === "string"
+          ? target
+          : Buffer.isBuffer(target)
+            ? target.toString("utf-8")
+            : target instanceof URL
+              ? target.pathname
+              : "";
+      if (path.resolve(resolvedTarget) === unreadablePath) {
+        const error = new Error("permission denied") as NodeJS.ErrnoException;
+        error.code = "EACCES";
+        throw error;
+      }
+      return await originalOpen(target, flags, mode);
+    });
+
+    try {
+      await expect(invokeDoctorMemoryBackfillDreamDiary(respond)).rejects.toMatchObject({
+        code: "EACCES",
+      });
+      expect(previewGroundedRemMarkdown).not.toHaveBeenCalled();
+      expect(writeBackfillDiaryEntries).not.toHaveBeenCalled();
+      expect(respond).not.toHaveBeenCalled();
+    } finally {
+      openFile.mockRestore();
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
   it("no-ops backfill when the workspace has no daily memory files", async () => {
     const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-dream-diary-empty-"));
     resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
@@ -1065,6 +1982,65 @@ describe("doctor.memory.dreamDiary", () => {
         }),
         undefined,
       );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("no-ops backfill when the workspace only has session-summary bookkeeping files", async () => {
+    const workspaceDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), "doctor-dream-diary-bookkeeping-only-"),
+    );
+    await fs.mkdir(path.join(workspaceDir, "memory"), { recursive: true });
+    await fs.writeFile(
+      path.join(workspaceDir, "memory", "2026-02-19-session-reset.md"),
+      [
+        "# Session: 2026-02-19 10:00:00 America/New_York",
+        "",
+        SESSION_SUMMARY_DAILY_MEMORY_SENTINEL,
+        "",
+        "- **Session Key**: agent:main:main",
+        "- **Session ID**: abc123",
+        "- **Source**: cli",
+        "",
+        "assistant: bookkeeping only",
+      ].join("\n") + "\n",
+      "utf-8",
+    );
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+    const respond = vi.fn();
+
+    try {
+      await invokeDoctorMemoryBackfillDreamDiary(respond);
+      expect(previewGroundedRemMarkdown).not.toHaveBeenCalled();
+      expect(writeBackfillDiaryEntries).not.toHaveBeenCalled();
+      expect(respond).toHaveBeenCalledWith(
+        true,
+        expect.objectContaining({
+          agentId: "main",
+          action: "backfill",
+          scannedFiles: 0,
+          written: 0,
+          replaced: 0,
+        }),
+        undefined,
+      );
+    } finally {
+      await fs.rm(workspaceDir, { recursive: true, force: true });
+    }
+  });
+
+  it("surfaces memory path errors during dream-diary backfill", async () => {
+    const workspaceDir = await fs.mkdtemp(path.join(os.tmpdir(), "doctor-dream-diary-invalid-"));
+    await fs.writeFile(path.join(workspaceDir, "memory"), "not a directory\n", "utf-8");
+    resolveAgentWorkspaceDir.mockReturnValue(workspaceDir);
+    const respond = vi.fn();
+
+    try {
+      await expect(invokeDoctorMemoryBackfillDreamDiary(respond)).rejects.toMatchObject({
+        code: "ENOTDIR",
+      });
+      expect(respond).not.toHaveBeenCalled();
     } finally {
       await fs.rm(workspaceDir, { recursive: true, force: true });
     }
