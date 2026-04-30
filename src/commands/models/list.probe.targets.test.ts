@@ -7,6 +7,9 @@ let mockStore: AuthProfileStore;
 let mockAgentStore: AuthProfileStore | undefined;
 let mockAllowedProfiles: string[];
 const loadModelCatalogMock = vi.fn<() => Promise<ModelCatalogEntry[]>>(async () => []);
+const ensureAuthProfileStoreMock = vi.fn<(agentDir?: string) => AuthProfileStore>((agentDir) =>
+  agentDir === "/tmp/coder-agent" && mockAgentStore ? mockAgentStore : mockStore,
+);
 
 const resolveAuthProfileOrderMock = vi.fn(() => mockAllowedProfiles);
 const resolveAuthProfileEligibilityMock = vi.fn(() => ({
@@ -74,8 +77,7 @@ vi.mock("./shared.js", () => ({
 }));
 
 vi.mock("../../agents/auth-profiles.js", () => ({
-  ensureAuthProfileStore: (agentDir?: string) =>
-    agentDir === "/tmp/coder-agent" && mockAgentStore ? mockAgentStore : mockStore,
+  ensureAuthProfileStore: ensureAuthProfileStoreMock,
   listProfilesForProvider: (store: AuthProfileStore, provider: string) =>
     Object.entries(store.profiles)
       .filter(
@@ -207,6 +209,7 @@ describe("buildProbeTargets reason codes", () => {
     resolveAuthProfileOrderMock.mockClear();
     resolveAuthProfileEligibilityMock.mockClear();
     resolveSecretRefStringMock.mockReset();
+    ensureAuthProfileStoreMock.mockClear();
     resolveSecretRefStringMock.mockResolvedValue("resolved-secret");
     resolveAuthProfileEligibilityMock.mockReturnValue({
       eligible: false,
@@ -422,6 +425,8 @@ describe("buildProbeTargets reason codes", () => {
       },
     });
 
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(1, undefined);
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(2, "/tmp/coder-agent");
     expect(defaultPlan.targets).toEqual([]);
     expect(agentPlan.results).toEqual([]);
     expect(agentPlan.targets).toHaveLength(1);
@@ -432,5 +437,7 @@ describe("buildProbeTargets reason codes", () => {
         source: "profile",
       }),
     );
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(1, undefined);
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(2, "/tmp/coder-agent");
   });
 });
