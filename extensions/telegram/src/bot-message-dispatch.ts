@@ -93,6 +93,61 @@ const silentReplyDispatchLogger = createSubsystemLogger("telegram/silent-reply-d
 
 /** Minimum chars before sending first streaming message (improves push notification UX) */
 const DRAFT_MIN_INITIAL_CHARS = 30;
+/** Base edit throttle per stream; multiplied by concurrent stream count to stay within rate limits. */
+const DRAFT_STREAM_BASE_THROTTLE_MS = 1000;
+/** Minimum spacing enforced by the shared rate limiter across all lanes in a dispatch. */
+const DRAFT_SHARED_RATE_LIMITER_INTERVAL_MS = 1100;
+
+/**
+ * Wraps a sendTyping function so it is throttled proportionally to the number of
+ * active draft stream lanes. With N lanes each already generating edits, typing
+ * indicator API calls are spaced by N × the base typing interval to avoid
+ * contributing to per-chat rate limit exhaustion.
+ */
+function throttleTypingForStreamCount(
+  sendTyping: () => Promise<void>,
+  streamCount: number,
+): () => Promise<void> {
+  if (streamCount <= 1) {
+    return sendTyping;
+  }
+  let lastSentMs = 0;
+  const minIntervalMs = streamCount * 5_000;
+  return async () => {
+    const now = Date.now();
+    if (now - lastSentMs < minIntervalMs) {
+      return;
+    }
+    lastSentMs = now;
+    await sendTyping();
+  };
+}
+
+/**
+ * Serialized rate limiter shared across draft stream lanes in a single dispatch.
+ * Chains acquires so at most one send proceeds per minIntervalMs, preventing
+ * concurrent answer + reasoning lane sends from exceeding the per-chat edit limit.
+ */
+function createSharedEditRateLimiter(minIntervalMs: number): { acquire(): Promise<void> } {
+  let lastSendMs = 0;
+  let chain: Promise<void> = Promise.resolve();
+  return {
+    acquire() {
+      chain = chain.then(
+        () =>
+          new Promise<void>((resolve) => {
+            const waitMs = minIntervalMs - (Date.now() - lastSendMs);
+            const delay = waitMs > 0 ? waitMs : 0;
+            setTimeout(() => {
+              lastSendMs = Date.now();
+              resolve();
+            }, delay);
+          }),
+      );
+      return chain;
+    },
+  };
+}
 
 async function resolveStickerVisionSupport(cfg: OpenClawConfig, agentId: string) {
   try {
@@ -335,6 +390,10 @@ export const dispatchTelegramMessage = async ({
     text: renderTelegramHtmlText(text, { tableMode }),
     parseMode: "HTML" as const,
   });
+  const renderReasoningContinuationPreview = (text: string) => ({
+    text: renderTelegramHtmlText(`Reasoning (cont.):\n${text}`, { tableMode }),
+    parseMode: "HTML" as const,
+  });
   const accountBlockStreamingEnabled =
     resolveChannelStreamingBlockEnabled(telegramCfg) ??
     cfg.agents?.defaults?.blockStreamingDefault === "on";
@@ -406,12 +465,28 @@ export const dispatchTelegramMessage = async ({
       ? (replyQuoteMessageId ?? msg.message_id)
       : undefined;
   const draftMinInitialChars = DRAFT_MIN_INITIAL_CHARS;
+  // Scale edit throttle by concurrent stream count so the combined edit rate stays within
+  // Telegram's per-chat rate limit (~1 edit/second).
+  const activeDraftStreamCount =
+    (canStreamAnswerDraft ? 1 : 0) + (canStreamReasoningDraft ? 1 : 0);
+  const draftThrottleMs = DRAFT_STREAM_BASE_THROTTLE_MS * Math.max(1, activeDraftStreamCount);
+  // Shared rate limiter across all lanes: serialises sends so concurrent answer + reasoning
+  // edits don't collectively exceed the per-chat edit rate limit even when both loops fire at once.
+  const sharedEditRateLimiter =
+    activeDraftStreamCount > 1
+      ? createSharedEditRateLimiter(DRAFT_SHARED_RATE_LIMITER_INTERVAL_MS)
+      : undefined;
   // DM draft previews still duplicate briefly at materialize time.
   const useMessagePreviewTransportForDm = threadSpec?.scope === "dm" && canStreamAnswerDraft;
   const mediaLocalRoots = getAgentScopedMediaLocalRoots(cfg, route.agentId);
   const archivedAnswerPreviews: ArchivedPreview[] = [];
   const archivedReasoningPreviewIds: number[] = [];
-  const createDraftLane = (laneName: LaneName, enabled: boolean): DraftLaneState => {
+  const createDraftLane = (
+    laneName: LaneName,
+    enabled: boolean,
+    renderText: (text: string) => { text: string; parseMode?: "HTML" } = renderDraftPreview,
+    renderContinuationText?: (text: string) => { text: string; parseMode?: "HTML" },
+  ): DraftLaneState => {
     const stream = enabled
       ? (telegramDeps.createTelegramDraftStream ?? createTelegramDraftStream)({
           api: bot.api,
@@ -420,8 +495,11 @@ export const dispatchTelegramMessage = async ({
           thread: threadSpec,
           previewTransport: useMessagePreviewTransportForDm ? "message" : "auto",
           replyToMessageId: draftReplyToMessageId,
+          throttleMs: draftThrottleMs,
           minInitialChars: draftMinInitialChars,
-          renderText: renderDraftPreview,
+          rateLimiter: sharedEditRateLimiter,
+          renderText,
+          renderContinuationText,
           onSupersededPreview:
             laneName === "answer" || laneName === "reasoning"
               ? (preview) => {
@@ -451,7 +529,12 @@ export const dispatchTelegramMessage = async ({
   };
   const lanes: Record<LaneName, DraftLaneState> = {
     answer: createDraftLane("answer", canStreamAnswerDraft),
-    reasoning: createDraftLane("reasoning", canStreamReasoningDraft),
+    reasoning: createDraftLane(
+      "reasoning",
+      canStreamReasoningDraft,
+      renderDraftPreview,
+      renderReasoningContinuationPreview,
+    ),
   };
   const activePreviewLifecycleByLane: Record<LaneName, LanePreviewLifecycle> = {
     answer: "transient",
@@ -828,7 +911,7 @@ export const dispatchTelegramMessage = async ({
       channel: "telegram",
       accountId: route.accountId,
       typing: {
-        start: sendTyping,
+        start: throttleTypingForStreamCount(sendTyping, activeDraftStreamCount),
         onStartError: (err) => {
           logTypingFailure({
             log: logVerbose,
