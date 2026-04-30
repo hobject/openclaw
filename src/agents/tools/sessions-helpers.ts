@@ -97,6 +97,7 @@ export function resolveSessionToolContext(opts?: {
   agentSessionKey?: string;
   sandboxed?: boolean;
   config?: OpenClawConfig;
+  requesterAgentIdOverride?: string;
 }) {
   const cfg = opts?.config ?? getRuntimeConfig();
   return {
@@ -104,6 +105,7 @@ export function resolveSessionToolContext(opts?: {
     ...resolveSandboxedSessionToolContext({
       cfg,
       agentSessionKey: opts?.agentSessionKey,
+      agentId: opts?.requesterAgentIdOverride,
       sandboxed: opts?.sandboxed,
     }),
   };

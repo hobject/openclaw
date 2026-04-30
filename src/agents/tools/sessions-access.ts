@@ -8,7 +8,13 @@ import {
   resolveSandboxSessionToolsVisibility,
   resolveSessionToolsVisibility,
 } from "../../plugin-sdk/session-visibility.js";
-import { isSubagentSessionKey } from "../../routing/session-key.js";
+import {
+  buildAgentMainSessionKey,
+  isSubagentSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
+} from "../../routing/session-key.js";
 import { normalizeOptionalString } from "../../shared/string-coerce.js";
 import { resolveInternalSessionKey, resolveMainSessionAlias } from "./sessions-resolution.js";
 
@@ -32,6 +38,7 @@ export {
 export function resolveSandboxedSessionToolContext(params: {
   cfg: OpenClawConfig;
   agentSessionKey?: string;
+  agentId?: string;
   sandboxed?: boolean;
 }): {
   mainKey: string;
@@ -42,7 +49,13 @@ export function resolveSandboxedSessionToolContext(params: {
   restrictToSpawned: boolean;
 } {
   const { mainKey, alias } = resolveMainSessionAlias(params.cfg);
-  const visibility = resolveSandboxSessionToolsVisibility(params.cfg);
+  const requesterAgentId =
+    params.agentId ??
+    (() => {
+      const requesterSessionKey = normalizeOptionalString(params.agentSessionKey);
+      return requesterSessionKey ? resolveAgentIdFromSessionKey(requesterSessionKey) : undefined;
+    })();
+  const visibility = resolveSandboxSessionToolsVisibility(params.cfg, requesterAgentId);
   const requesterSessionKey = normalizeOptionalString(params.agentSessionKey);
   const requesterInternalKey = requesterSessionKey
     ? resolveInternalSessionKey({
@@ -51,12 +64,25 @@ export function resolveSandboxedSessionToolContext(params: {
         mainKey,
       })
     : undefined;
-  const effectiveRequesterKey = requesterInternalKey ?? alias;
+  const effectiveRequesterKey =
+    requesterAgentId && requesterAgentId !== resolveAgentIdFromSessionKey(requesterInternalKey)
+      ? (() => {
+          const parsed = parseAgentSessionKey(requesterInternalKey ?? requesterSessionKey);
+          if (parsed) {
+            return `agent:${normalizeAgentId(requesterAgentId)}:${parsed.rest}`;
+          }
+          return buildAgentMainSessionKey({
+            agentId: requesterAgentId,
+            mainKey,
+          });
+        })()
+      : (requesterInternalKey ?? alias);
+  const hasRequesterScope = !!requesterInternalKey || !!params.agentId;
   const restrictToSpawned =
     params.sandboxed === true &&
     visibility === "spawned" &&
-    !!requesterInternalKey &&
-    !isSubagentSessionKey(requesterInternalKey);
+    hasRequesterScope &&
+    !isSubagentSessionKey(effectiveRequesterKey);
   return {
     mainKey,
     alias,

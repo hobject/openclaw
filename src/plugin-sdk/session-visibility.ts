@@ -1,6 +1,11 @@
 import type { OpenClawConfig } from "../config/types.openclaw.js";
 import { callGateway as defaultCallGateway } from "../gateway/call.js";
-import { resolveAgentIdFromSessionKey } from "../routing/session-key.js";
+import {
+  buildAgentMainSessionKey,
+  normalizeAgentId,
+  parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
+} from "../routing/session-key.js";
 import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalString,
@@ -70,19 +75,32 @@ export function resolveSessionToolsVisibility(cfg: OpenClawConfig): SessionTools
 export function resolveEffectiveSessionToolsVisibility(params: {
   cfg: OpenClawConfig;
   sandboxed: boolean;
+  agentId?: string;
 }): SessionToolsVisibility {
   const visibility = resolveSessionToolsVisibility(params.cfg);
   if (!params.sandboxed) {
     return visibility;
   }
-  const sandboxClamp = params.cfg.agents?.defaults?.sandbox?.sessionToolsVisibility ?? "spawned";
+  const sandboxClamp = resolveSandboxSessionToolsVisibility(params.cfg, params.agentId);
   if (sandboxClamp === "spawned" && visibility !== "tree") {
     return "tree";
   }
   return visibility;
 }
 
-export function resolveSandboxSessionToolsVisibility(cfg: OpenClawConfig): "spawned" | "all" {
+export function resolveSandboxSessionToolsVisibility(
+  cfg: OpenClawConfig,
+  agentId?: string,
+): "spawned" | "all" {
+  if (agentId) {
+    const normalizedAgentId = normalizeAgentId(agentId);
+    const override = cfg.agents?.list?.find(
+      (entry) => normalizeAgentId(entry.id) === normalizedAgentId,
+    )?.sandbox?.sessionToolsVisibility;
+    if (override === "spawned" || override === "all") {
+      return override;
+    }
+  }
   return cfg.agents?.defaults?.sandbox?.sessionToolsVisibility ?? "spawned";
 }
 
@@ -187,11 +205,18 @@ function treeVisibilityMessage(action: SessionAccessAction): string {
 export function createSessionVisibilityChecker(params: {
   action: SessionAccessAction;
   requesterSessionKey: string;
+  requesterAgentId?: string;
+  effectiveRequesterVisibilitySessionKey?: string;
   visibility: SessionToolsVisibility;
   a2aPolicy: AgentToAgentPolicy;
   spawnedKeys: Set<string> | null;
 }): { check: (targetSessionKey: string) => SessionAccessResult } {
-  const requesterAgentId = resolveAgentIdFromSessionKey(params.requesterSessionKey);
+  const requesterAgentId =
+    params.requesterAgentId && params.requesterAgentId.trim()
+      ? normalizeAgentId(params.requesterAgentId)
+      : resolveAgentIdFromSessionKey(params.requesterSessionKey);
+  const effectiveRequesterVisibilitySessionKey =
+    params.effectiveRequesterVisibilitySessionKey ?? params.requesterSessionKey;
   const spawnedKeys = params.spawnedKeys;
 
   const check = (targetSessionKey: string): SessionAccessResult => {
@@ -222,7 +247,10 @@ export function createSessionVisibilityChecker(params: {
       return { allowed: true };
     }
 
-    if (params.visibility === "self" && targetSessionKey !== params.requesterSessionKey) {
+    if (
+      params.visibility === "self" &&
+      targetSessionKey !== effectiveRequesterVisibilitySessionKey
+    ) {
       return {
         allowed: false,
         status: "forbidden",
@@ -232,7 +260,7 @@ export function createSessionVisibilityChecker(params: {
 
     if (
       params.visibility === "tree" &&
-      targetSessionKey !== params.requesterSessionKey &&
+      targetSessionKey !== effectiveRequesterVisibilitySessionKey &&
       !spawnedKeys?.has(targetSessionKey)
     ) {
       return {
@@ -251,18 +279,44 @@ export function createSessionVisibilityChecker(params: {
 export async function createSessionVisibilityGuard(params: {
   action: SessionAccessAction;
   requesterSessionKey: string;
+  /** Canonical main session suffix from config (`session.mainKey`); required when synthesizing `agent:<id>:<mainKey>` for override flows. */
+  mainKey: string;
+  requesterAgentId?: string;
   visibility: SessionToolsVisibility;
   a2aPolicy: AgentToAgentPolicy;
 }): Promise<{
   check: (targetSessionKey: string) => SessionAccessResult;
 }> {
+  const requesterSessionKey = params.requesterSessionKey.trim();
+  const requesterAgentIdFromSessionKey = resolveAgentIdFromSessionKey(requesterSessionKey);
+  const requesterAgentId =
+    params.requesterAgentId && params.requesterAgentId.trim()
+      ? normalizeAgentId(params.requesterAgentId)
+      : requesterAgentIdFromSessionKey;
+  const effectiveRequesterVisibilitySessionKey =
+    requesterAgentId === requesterAgentIdFromSessionKey
+      ? requesterSessionKey
+      : (() => {
+          const parsed = parseAgentSessionKey(requesterSessionKey);
+          if (parsed) {
+            return `agent:${requesterAgentId}:${parsed.rest}`;
+          }
+          return buildAgentMainSessionKey({
+            agentId: requesterAgentId,
+            mainKey: params.mainKey,
+          });
+        })();
   const spawnedKeys =
     params.visibility === "tree"
-      ? await listSpawnedSessionKeys({ requesterSessionKey: params.requesterSessionKey })
+      ? await listSpawnedSessionKeys({
+          requesterSessionKey: effectiveRequesterVisibilitySessionKey,
+        })
       : null;
   return createSessionVisibilityChecker({
     action: params.action,
-    requesterSessionKey: params.requesterSessionKey,
+    requesterSessionKey,
+    requesterAgentId,
+    effectiveRequesterVisibilitySessionKey,
     visibility: params.visibility,
     a2aPolicy: params.a2aPolicy,
     spawnedKeys,
