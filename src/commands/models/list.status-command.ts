@@ -4,6 +4,7 @@ import {
   resolveAgentDir,
   resolveAgentExplicitModelPrimary,
   resolveAgentModelFallbacksOverride,
+  resolveAgentWorkspaceDir,
   resolveDefaultAgentId,
 } from "../../agents/agent-scope.js";
 import {
@@ -15,7 +16,11 @@ import { resolveAuthStorePathForDisplay } from "../../agents/auth-profiles/paths
 import { ensureAuthProfileStoreWithoutExternalProfiles as ensureAuthProfileStore } from "../../agents/auth-profiles/store.js";
 import type { AuthProfileCredential } from "../../agents/auth-profiles/types.js";
 import { resolveProfileUnusableUntilForDisplay } from "../../agents/auth-profiles/usage.js";
-import { resolveProviderEnvApiKeyCandidates } from "../../agents/model-auth-env-vars.js";
+import {
+  listProviderEnvAuthLookupKeys,
+  resolveProviderEnvApiKeyCandidates,
+  resolveProviderEnvAuthEvidence,
+} from "../../agents/model-auth-env-vars.js";
 import { resolveEnvApiKey } from "../../agents/model-auth.js";
 import {
   buildModelAliasIndex,
@@ -25,6 +30,7 @@ import {
   resolveConfiguredModelRef,
   resolveModelRefFromString,
 } from "../../agents/model-selection.js";
+import { resolveDefaultAgentWorkspaceDir } from "../../agents/workspace.js";
 import { createConfigIO } from "../../config/config.js";
 import {
   resolveAgentModelFallbackValues,
@@ -75,6 +81,7 @@ type ModelsStatusAgentScope = {
   effectiveAgentId?: string;
   displayAgentId?: string;
   probeAgentId: string;
+  workspaceDir: string;
   agentModelPrimary?: string;
   agentFallbacksOverride?: string[];
 };
@@ -162,9 +169,12 @@ function resolveModelsStatusAgentScope(
   const useCompatibilityAgentDir = !explicitAgentId && hasCompatibilityAgentDirOverride();
   const effectiveAgentId =
     explicitAgentId ?? (useCompatibilityAgentDir ? undefined : defaultAgentId);
+  const workspaceAgentId = effectiveAgentId ?? defaultAgentId;
   const agentDir = effectiveAgentId
     ? resolveAgentDir(cfg, effectiveAgentId)
     : resolveOpenClawAgentDir();
+  const workspaceDir =
+    resolveAgentWorkspaceDir(cfg, workspaceAgentId) ?? resolveDefaultAgentWorkspaceDir();
   const displayAgentId =
     explicitAgentId ??
     (useCompatibilityAgentDir || defaultAgentId === "main" ? undefined : defaultAgentId);
@@ -173,6 +183,7 @@ function resolveModelsStatusAgentScope(
     effectiveAgentId,
     displayAgentId,
     probeAgentId: effectiveAgentId ?? defaultAgentId,
+    workspaceDir,
     agentModelPrimary: effectiveAgentId
       ? resolveAgentExplicitModelPrimary(cfg, effectiveAgentId)
       : undefined,
@@ -204,8 +215,14 @@ export async function modelsStatusCommand(
   const configPath = createConfigIO().configPath;
   const cfg = await loadModelsConfig({ commandName: "models status", runtime });
   const agentScope = resolveModelsStatusAgentScope(cfg, opts.agent);
-  const { agentDir, displayAgentId, probeAgentId, agentModelPrimary, agentFallbacksOverride } =
-    agentScope;
+  const {
+    agentDir,
+    displayAgentId,
+    probeAgentId,
+    workspaceDir,
+    agentModelPrimary,
+    agentFallbacksOverride,
+  } = agentScope;
   const showModelConfigSources =
     Boolean(displayAgentId) ||
     agentModelPrimary !== undefined ||
@@ -286,8 +303,21 @@ export async function modelsStatusCommand(
   const providersFromEnv = new Set<string>();
   // Use the shared provider-env registry so `models status` stays aligned with
   // env-backed providers beyond the text-model defaults (for example image-gen).
-  for (const provider of Object.keys(resolveProviderEnvApiKeyCandidates()).toSorted()) {
-    if (resolveEnvApiKey(provider)) {
+  const envLookupParams = {
+    config: cfg,
+    workspaceDir,
+  };
+  const envCandidateMap = resolveProviderEnvApiKeyCandidates(envLookupParams);
+  const authEvidenceMap = resolveProviderEnvAuthEvidence(envLookupParams);
+  for (const provider of listProviderEnvAuthLookupKeys({ envCandidateMap, authEvidenceMap })) {
+    if (
+      resolveEnvApiKey(provider, process.env, {
+        config: cfg,
+        workspaceDir,
+        candidateMap: envCandidateMap,
+        authEvidenceMap,
+      })
+    ) {
       providersFromEnv.add(provider);
     }
   }
@@ -341,6 +371,7 @@ export async function modelsStatusCommand(
         store,
         modelsPath,
         agentDir,
+        workspaceDir,
         syntheticAuth: syntheticAuthByProvider.get(provider),
       }),
     )
@@ -420,6 +451,7 @@ export async function modelsStatusCommand(
           cfg,
           agentId: probeAgentId,
           agentDir,
+          workspaceDir,
           providers,
           modelCandidates,
           options: {

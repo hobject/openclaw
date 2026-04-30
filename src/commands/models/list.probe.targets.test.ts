@@ -4,9 +4,12 @@ import type { ModelCatalogEntry } from "../../agents/model-catalog.js";
 import type { OpenClawConfig } from "../../config/config.js";
 
 let mockStore: AuthProfileStore;
+let mockAgentStore: AuthProfileStore | undefined;
 let mockAllowedProfiles: string[];
 const loadModelCatalogMock = vi.fn<() => Promise<ModelCatalogEntry[]>>(async () => []);
-const ensureAuthProfileStoreMock = vi.fn<(agentDir?: string) => AuthProfileStore>(() => mockStore);
+const ensureAuthProfileStoreMock = vi.fn<(agentDir?: string) => AuthProfileStore>((agentDir) =>
+  agentDir === "/tmp/coder-agent" && mockAgentStore ? mockAgentStore : mockStore,
+);
 
 const resolveAuthProfileOrderMock = vi.fn(() => mockAllowedProfiles);
 const resolveAuthProfileEligibilityMock = vi.fn(() => ({
@@ -23,7 +26,19 @@ vi.mock("../../agents/model-auth.js", () => ({
     const raw = cfg.models?.providers?.[provider]?.apiKey;
     return typeof raw === "string" && raw.trim().length > 0 && raw !== "ollama-local";
   },
-  resolveEnvApiKey: (provider: string) => {
+  resolveEnvApiKey: (
+    provider: string,
+    _env?: NodeJS.ProcessEnv,
+    options?: { workspaceDir?: string },
+  ) => {
+    if (provider === "workspace-cloud") {
+      return options?.workspaceDir === "/tmp/workspace"
+        ? {
+            source: "workspace cloud credentials",
+            apiKey: "workspace-cloud-local-credentials",
+          }
+        : null;
+    }
     const keys =
       provider === "anthropic"
         ? ["ANTHROPIC_API_KEY", "ANTHROPIC_OAUTH_TOKEN"]
@@ -63,8 +78,8 @@ vi.mock("./shared.js", () => ({
 
 vi.mock("../../agents/auth-profiles.js", () => ({
   ensureAuthProfileStore: ensureAuthProfileStoreMock,
-  listProfilesForProvider: (_store: AuthProfileStore, provider: string) =>
-    Object.entries(mockStore.profiles)
+  listProfilesForProvider: (store: AuthProfileStore, provider: string) =>
+    Object.entries(store.profiles)
       .filter(
         ([, profile]) =>
           typeof profile.provider === "string" && profile.provider.toLowerCase() === provider,
@@ -187,6 +202,7 @@ describe("buildProbeTargets reason codes", () => {
         anthropic: ["anthropic:default"],
       },
     };
+    mockAgentStore = undefined;
     mockAllowedProfiles = [];
     loadModelCatalogMock.mockReset();
     loadModelCatalogMock.mockResolvedValue([]);
@@ -325,16 +341,81 @@ describe("buildProbeTargets reason codes", () => {
     });
   });
 
-  it("loads auth profiles from the scoped agent dir when one is provided", async () => {
+  it("uses workspace-scoped auth evidence when building env probe targets", async () => {
     mockStore = {
       version: 1,
       profiles: {},
       order: {},
     };
+    loadModelCatalogMock.mockResolvedValue([
+      { provider: "workspace-cloud", id: "workspace-model", name: "Workspace Model" },
+    ]);
 
-    await buildProbeTargets({
+    const withoutWorkspace = await buildProbeTargets({
       cfg: {} as OpenClawConfig,
-      agentDir: "/tmp/openclaw-agent-jeremiah",
+      providers: ["workspace-cloud"],
+      modelCandidates: [],
+      options: {
+        timeoutMs: 5_000,
+        concurrency: 1,
+        maxTokens: 16,
+      },
+    });
+    const withWorkspace = await buildProbeTargets({
+      cfg: {} as OpenClawConfig,
+      workspaceDir: "/tmp/workspace",
+      providers: ["workspace-cloud"],
+      modelCandidates: [],
+      options: {
+        timeoutMs: 5_000,
+        concurrency: 1,
+        maxTokens: 16,
+      },
+    });
+
+    expect(withoutWorkspace.targets).toEqual([]);
+    expect(withWorkspace.targets).toHaveLength(1);
+    expect(withWorkspace.targets[0]).toEqual(
+      expect.objectContaining({
+        provider: "workspace-cloud",
+        source: "env",
+        label: "env",
+        model: { provider: "workspace-cloud", model: "workspace-model" },
+      }),
+    );
+  });
+
+  it("uses the requested agent auth store when building profile probe targets", async () => {
+    mockStore = {
+      version: 1,
+      profiles: {},
+      order: {},
+    };
+    mockAgentStore = {
+      version: 1,
+      profiles: {
+        "anthropic:coder": {
+          type: "api_key",
+          provider: "anthropic",
+          key: "sk-ant-coder-profile",
+        },
+      },
+      order: {},
+    };
+
+    const defaultPlan = await buildProbeTargets({
+      cfg: {} as OpenClawConfig,
+      providers: ["anthropic"],
+      modelCandidates: ["anthropic/claude-sonnet-4-6"],
+      options: {
+        timeoutMs: 5_000,
+        concurrency: 1,
+        maxTokens: 16,
+      },
+    });
+    const agentPlan = await buildProbeTargets({
+      cfg: {} as OpenClawConfig,
+      agentDir: "/tmp/coder-agent",
       providers: ["anthropic"],
       modelCandidates: ["anthropic/claude-sonnet-4-6"],
       options: {
@@ -344,6 +425,19 @@ describe("buildProbeTargets reason codes", () => {
       },
     });
 
-    expect(ensureAuthProfileStoreMock).toHaveBeenCalledWith("/tmp/openclaw-agent-jeremiah");
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(1, undefined);
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(2, "/tmp/coder-agent");
+    expect(defaultPlan.targets).toEqual([]);
+    expect(agentPlan.results).toEqual([]);
+    expect(agentPlan.targets).toHaveLength(1);
+    expect(agentPlan.targets[0]).toEqual(
+      expect.objectContaining({
+        provider: "anthropic",
+        profileId: "anthropic:coder",
+        source: "profile",
+      }),
+    );
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(1, undefined);
+    expect(ensureAuthProfileStoreMock).toHaveBeenNthCalledWith(2, "/tmp/coder-agent");
   });
 });

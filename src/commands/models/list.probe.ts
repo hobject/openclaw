@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
-import { resolveAgentWorkspaceDir } from "../../agents/agent-scope.js";
+import { resolveOpenClawAgentDir } from "../../agents/agent-paths.js";
+import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../../agents/agent-scope.js";
 import {
   type AuthProfileCredential,
   type AuthProfileEligibilityReasonCode,
@@ -249,11 +250,12 @@ async function maybeResolveUnresolvedRefIssue(params: {
 export async function buildProbeTargets(params: {
   cfg: OpenClawConfig;
   agentDir?: string;
+  workspaceDir?: string;
   providers: string[];
   modelCandidates: string[];
   options: AuthProbeOptions;
 }): Promise<{ targets: AuthProbeTarget[]; results: AuthProbeResult[] }> {
-  const { cfg, agentDir, providers, modelCandidates, options } = params;
+  const { cfg, agentDir, providers, modelCandidates, options, workspaceDir } = params;
   const store = ensureAuthProfileStore(agentDir);
   const providerFilter = options.provider?.trim();
   const providerFilterKey = providerFilter ? normalizeProviderId(providerFilter) : null;
@@ -380,7 +382,10 @@ export async function buildProbeTargets(params: {
       continue;
     }
 
-    const envKey = resolveEnvApiKey(providerKey);
+    const envKey = resolveEnvApiKey(providerKey, process.env, {
+      config: cfg,
+      workspaceDir,
+    });
     const hasUsableModelsJsonKey = hasUsableCustomProviderApiKey(cfg, providerKey);
     if (!envKey && !hasUsableModelsJsonKey) {
       continue;
@@ -494,17 +499,23 @@ async function probeTarget(params: {
 
 async function runTargetsWithConcurrency(params: {
   cfg: OpenClawConfig;
-  agentId: string;
-  agentDir: string;
+  agentId?: string;
+  agentDir?: string;
+  workspaceDir?: string;
   targets: AuthProbeTarget[];
   timeoutMs: number;
   maxTokens: number;
   concurrency: number;
   onProgress?: (update: { completed: number; total: number; label?: string }) => void;
 }): Promise<AuthProbeResult[]> {
-  const { cfg, agentId, agentDir, targets, timeoutMs, maxTokens, onProgress } = params;
+  const { cfg, targets, timeoutMs, maxTokens, onProgress } = params;
   const concurrency = Math.max(1, Math.min(targets.length || 1, params.concurrency));
-  const workspaceDir = resolveAgentWorkspaceDir(cfg, agentId) ?? resolveDefaultAgentWorkspaceDir();
+  const agentId = params.agentId ?? resolveDefaultAgentId(cfg);
+  const agentDir = params.agentDir ?? resolveOpenClawAgentDir();
+  const workspaceDir =
+    params.workspaceDir ??
+    resolveAgentWorkspaceDir(cfg, agentId) ??
+    resolveDefaultAgentWorkspaceDir();
   const sessionDir = resolveSessionTranscriptsDirForAgent(agentId);
 
   await fs.mkdir(workspaceDir, { recursive: true });
@@ -549,8 +560,9 @@ async function runTargetsWithConcurrency(params: {
 
 export async function runAuthProbes(params: {
   cfg: OpenClawConfig;
-  agentId: string;
-  agentDir: string;
+  agentId?: string;
+  agentDir?: string;
+  workspaceDir?: string;
   providers: string[];
   modelCandidates: string[];
   options: AuthProbeOptions;
@@ -560,6 +572,7 @@ export async function runAuthProbes(params: {
   const plan = await buildProbeTargets({
     cfg: params.cfg,
     agentDir: params.agentDir,
+    workspaceDir: params.workspaceDir,
     providers: params.providers,
     modelCandidates: params.modelCandidates,
     options: params.options,
@@ -573,6 +586,7 @@ export async function runAuthProbes(params: {
         cfg: params.cfg,
         agentId: params.agentId,
         agentDir: params.agentDir,
+        workspaceDir: params.workspaceDir,
         targets: plan.targets,
         timeoutMs: params.options.timeoutMs,
         maxTokens: params.options.maxTokens,
