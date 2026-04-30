@@ -8,9 +8,9 @@ const mocks = vi.hoisted(() => ({
   readConfigFileSnapshot: vi.fn(),
   canonicalizeSpeechProviderId: vi.fn((providerId: string | undefined) => providerId),
   getSpeechProvider: vi.fn(),
-  synthesizeSpeech: vi.fn(),
   getRealtimeVoiceProvider: vi.fn(),
   resolveConfiguredRealtimeVoiceProvider: vi.fn(),
+  synthesizeSpeech: vi.fn(),
   createTalkRealtimeRelaySession: vi.fn(),
 }));
 
@@ -305,6 +305,64 @@ describe("talk.realtime.session handler", () => {
         provider: "google",
         transport: "gateway-relay",
         relaySessionId: "relay-1",
+      }),
+      undefined,
+    );
+  });
+
+  it("returns consult overrides for Control UI realtime Talk sessions", async () => {
+    const createBrowserSession = vi.fn(async () => ({
+      provider: "openai",
+      clientSecret: "test-client-secret",
+      model: "gpt-realtime",
+      voice: "verse",
+    }));
+    const runtimeConfig = {
+      talk: {
+        provider: "openai",
+        providers: {
+          openai: {
+            apiKey: "test-key",
+          },
+        },
+        consultThinkingLevel: "low",
+        consultFastMode: true,
+      },
+    } as OpenClawConfig;
+    mocks.getRuntimeConfig.mockReturnValue(runtimeConfig);
+    mocks.getRealtimeVoiceProvider.mockReturnValue({ id: "openai" });
+    mocks.resolveConfiguredRealtimeVoiceProvider.mockReturnValue({
+      provider: {
+        id: "openai",
+        createBrowserSession,
+      },
+      providerConfig: {
+        apiKey: "test-key",
+      },
+    });
+
+    const respond = vi.fn();
+    await talkHandlers["talk.realtime.session"]({
+      req: { type: "req", id: "1", method: "talk.realtime.session" },
+      params: { sessionKey: "agent:main:main" },
+      client: null,
+      isWebchatConnect: () => false,
+      respond: respond as never,
+      context: { getRuntimeConfig: mocks.getRuntimeConfig } as never,
+    });
+
+    expect(createBrowserSession).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tools: [expect.objectContaining({ name: "openclaw_agent_consult" })],
+      }),
+    );
+    expect(respond).toHaveBeenCalledWith(
+      true,
+      expect.objectContaining({
+        provider: "openai",
+        clientSecret: "test-client-secret",
+        consultThinkingLevel: "low",
+        consultFastMode: true,
       }),
       undefined,
     );

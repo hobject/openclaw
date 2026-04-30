@@ -511,6 +511,15 @@ export const talkHandlers: GatewayRequestHandlers = {
     };
     try {
       const runtimeConfig = context.getRuntimeConfig();
+      const normalizedTalk = normalizeTalkSection(runtimeConfig.talk);
+      const consultOverrides = {
+        ...(normalizedTalk?.consultThinkingLevel
+          ? { consultThinkingLevel: normalizedTalk.consultThinkingLevel }
+          : {}),
+        ...(typeof normalizedTalk?.consultFastMode === "boolean"
+          ? { consultFastMode: normalizedTalk.consultFastMode }
+          : {}),
+      };
       const realtimeConfig = buildTalkRealtimeConfig(runtimeConfig, typedParams.provider);
       const resolution = resolveConfiguredRealtimeVoiceProvider({
         configuredProviderId: realtimeConfig.provider,
@@ -528,7 +537,7 @@ export const talkHandlers: GatewayRequestHandlers = {
           voice: normalizeOptionalString(typedParams.voice),
         });
         if (!isUnsupportedBrowserWebRtcSession(session)) {
-          respond(true, session, undefined);
+          respond(true, { ...session, ...consultOverrides }, undefined);
           return;
         }
       }
@@ -554,7 +563,7 @@ export const talkHandlers: GatewayRequestHandlers = {
         model,
         voice,
       });
-      respond(true, session, undefined);
+      respond(true, { ...session, ...consultOverrides }, undefined);
     } catch (err) {
       respond(false, undefined, errorShape(ErrorCodes.UNAVAILABLE, formatForLog(err)));
     }

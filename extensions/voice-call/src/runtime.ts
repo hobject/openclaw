@@ -351,11 +351,13 @@ export async function createVoiceCallRuntime(params: {
             voiceConfig: config,
             agentRuntime,
           });
-          const thinkLevel = agentRuntime.resolveThinkingDefault({
-            cfg,
-            provider: agentProvider,
-            model,
-          });
+          const thinkLevel =
+            config.realtime.consultThinkingLevel ??
+            agentRuntime.resolveThinkingDefault({
+              cfg,
+              provider: agentProvider,
+              model,
+            });
           return await consultRealtimeVoiceAgent({
             cfg,
             agentRuntime,
@@ -374,6 +376,7 @@ export async function createVoiceCallRuntime(params: {
             provider: agentProvider,
             model,
             thinkLevel,
+            fastMode: config.realtime.consultFastMode,
             timeoutMs: config.responseTimeoutMs,
             toolsAllow: resolveRealtimeVoiceAgentConsultToolsAllow(config.realtime.toolPolicy),
             extraSystemPrompt: REALTIME_VOICE_CONSULT_SYSTEM_PROMPT,
