@@ -11,6 +11,7 @@ import {
   matchesMentionWithExplicit,
   resolveEnvelopeFormatOptions,
   resolveInboundMentionDecision,
+  resolveMentionPatternsEnabled,
 } from "openclaw/plugin-sdk/channel-inbound";
 import { resolveChannelSourceReplyDeliveryMode } from "openclaw/plugin-sdk/channel-reply-pipeline";
 import { hasControlCommand } from "openclaw/plugin-sdk/command-detection";
@@ -312,7 +313,16 @@ export async function prepareSlackMessage(params: {
           canResolveExplicit: Boolean(ctx.botUserId),
         },
       }));
-  let mentionRegexes = resolveCachedMentionRegexes(ctx, routing.route.agentId);
+  const resolvePolicyMentionRegexes = (agentId: string | undefined) =>
+    resolveMentionPatternsEnabled({
+      cfg: ctx.cfg,
+      provider: "slack",
+      conversationId: message.channel,
+      agentId,
+    })
+      ? resolveCachedMentionRegexes(ctx, agentId)
+      : [];
+  let mentionRegexes = resolvePolicyMentionRegexes(routing.route.agentId);
   let wasMentioned = resolveWasMentioned(mentionRegexes);
   const hasRuntimeBoundSession = Boolean(routing.runtimeBoundSessionKey);
   // Runtime bindings already pin the root and later thread replies to the same
@@ -334,7 +344,7 @@ export async function prepareSlackMessage(params: {
       isRoomish,
       seedTopLevelRoomThread: true,
     });
-    mentionRegexes = resolveCachedMentionRegexes(ctx, routing.route.agentId);
+    mentionRegexes = resolvePolicyMentionRegexes(routing.route.agentId);
     wasMentioned = resolveWasMentioned(mentionRegexes);
   }
   const {
@@ -353,6 +363,7 @@ export async function prepareSlackMessage(params: {
       `slack: routed via bound conversation ${runtimeBinding.conversation.conversationId} -> ${runtimeBinding.targetSessionKey}`,
     );
   }
+
   const implicitMentionKinds =
     isDirectMessage || !ctx.botUserId || !message.thread_ts
       ? []
