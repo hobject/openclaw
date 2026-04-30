@@ -64,6 +64,8 @@ const BASE_METHODS = [
   "models.authStatus",
   "tools.catalog",
   "tools.effective",
+  "environments.list",
+  "environments.status",
   "agents.list",
   "agents.create",
   "agents.update",
