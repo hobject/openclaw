@@ -165,7 +165,7 @@ Choose your preferred auth method and follow the setup steps.
     ```
 
     <Warning>
-    OpenClaw does **not** expose `openai/gpt-5.3-codex-spark`. Live OpenAI API requests reject that model, and the current Codex catalog does not expose it either.
+    OpenClaw does **not** expose `openai/gpt-5.3-codex-spark`. Live OpenAI API requests reject that model. Use `openai-codex/gpt-5.3-codex-spark` when your Codex OAuth/subscription account exposes Spark.
     </Warning>
 
   </Tab>
@@ -216,12 +216,6 @@ Choose your preferred auth method and follow the setup steps.
     `openai-codex/*` model prefix is also the explicit PI route for Codex OAuth.
     It does not select or auto-enable the bundled Codex app-server harness.
     </Note>
-
-    <Warning>
-    `openai-codex/gpt-5.4-mini` is not a supported Codex OAuth route. Use
-    `openai/gpt-5.4-mini` with an OpenAI API key, or use
-    `openai-codex/gpt-5.5` with Codex OAuth.
-    </Warning>
 
     ### Config example
 
