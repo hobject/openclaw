@@ -4,6 +4,7 @@ import {
   DEFAULT_EMBEDDED_PI_PROJECT_SETTINGS_POLICY,
   resolveEmbeddedPiProjectSettingsPolicy,
 } from "./pi-project-settings-snapshot.js";
+import { createPreparedEmbeddedPiSettingsManager } from "./pi-project-settings.js";
 
 type EmbeddedPiSettingsArgs = Parameters<typeof buildEmbeddedPiSettingsSnapshot>[0];
 
@@ -124,5 +125,15 @@ describe("buildEmbeddedPiSettingsSnapshot", () => {
         args: ["/workspace/probe.ts"],
       },
     });
+  });
+});
+
+describe("createPreparedEmbeddedPiSettingsManager", () => {
+  it("disables pi-coding-agent auto-retry to avoid double-retry loops (#73781)", () => {
+    const settingsManager = createPreparedEmbeddedPiSettingsManager({
+      cwd: "/tmp/test-cwd",
+      agentDir: "/tmp/test-agent",
+    });
+    expect(settingsManager.getRetryEnabled()).toBe(false);
   });
 });
