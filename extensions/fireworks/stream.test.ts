@@ -20,7 +20,19 @@ function capturePayload(params: {
     return {} as ReturnType<StreamFn>;
   };
 
-  const wrapped = createFireworksKimiThinkingDisabledWrapper(baseStreamFn);
+  const wrapped = wrapFireworksProviderStream({
+    provider: params.provider,
+    modelId: params.modelId,
+    model: {
+      api: params.api,
+      provider: params.provider,
+      id: params.modelId,
+    } as Model<"openai-completions">,
+    streamFn: baseStreamFn,
+  } as never);
+  if (!wrapped) {
+    return captured;
+  }
   void wrapped(
     {
       api: params.api,
@@ -86,6 +98,26 @@ describe("createFireworksKimiThinkingDisabledWrapper", () => {
     });
 
     expect(payload).toEqual({ thinking: { type: "disabled" } });
+  });
+
+  it("preserves reasoning fields for Fireworks Kimi k2.6 models", () => {
+    const payload = capturePayload({
+      provider: "fireworks",
+      api: "openai-completions",
+      modelId: "accounts/fireworks/models/kimi-k2p6",
+      initialPayload: {
+        reasoning_effort: "low",
+        reasoning: { effort: "low" },
+        reasoningEffort: "low",
+      },
+    });
+
+    expect(payload).toEqual({
+      thinking: { type: "disabled" },
+      reasoning_effort: "low",
+      reasoning: { effort: "low" },
+      reasoningEffort: "low",
+    });
   });
 
   it("passes sanitized payloads to caller onPayload hooks", () => {
