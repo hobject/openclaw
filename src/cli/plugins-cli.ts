@@ -142,6 +142,13 @@ function formatRegistryState(state: "missing" | "fresh" | "stale"): string {
   return theme.warn(state);
 }
 
+function isPromptInputClosedError(
+  error: unknown,
+  PromptInputClosedError: typeof import("./prompt.js").PromptInputClosedError,
+): error is InstanceType<typeof PromptInputClosedError> {
+  return error instanceof PromptInputClosedError;
+}
+
 export function registerPluginsCli(program: Command) {
   const plugins = program
     .command("plugins")
@@ -650,7 +657,7 @@ export function registerPluginsCli(program: Command) {
       const { refreshPluginRegistryAfterConfigMutation } =
         await import("./plugins-registry-refresh.js");
       const { resolvePluginUninstallId } = await import("./plugins-uninstall-selection.js");
-      const { promptYesNo } = await import("./prompt.js");
+      const { PromptInputClosedError, promptYesNo } = await import("./prompt.js");
       const snapshot = await tracePluginLifecyclePhaseAsync(
         "config read",
         () => readConfigFileSnapshot(),
@@ -753,7 +760,18 @@ export function registerPluginsCli(program: Command) {
       }
 
       if (!opts.force) {
-        const confirmed = await promptYesNo(`Uninstall plugin "${pluginId}"?`);
+        let confirmed: boolean;
+        try {
+          confirmed = await promptYesNo(`Uninstall plugin "${pluginId}"?`);
+        } catch (error) {
+          if (isPromptInputClosedError(error, PromptInputClosedError)) {
+            defaultRuntime.error(
+              "Error: plugins uninstall requires confirmation input. Re-run in an interactive TTY or pass --force.",
+            );
+            return defaultRuntime.exit(1);
+          }
+          throw error;
+        }
         if (!confirmed) {
           defaultRuntime.log("Cancelled.");
           return;
