@@ -192,4 +192,18 @@ describe("locateWindowsRegExe", () => {
       }),
     ).toEqual(["D:\\Windows\\System32\\reg.exe", "C:\\Windows\\System32\\reg.exe"]);
   });
+
+  it("prefers a readable non-C system root over the default candidate", () => {
+    _resetWindowsInstallRootsForTests({
+      isReadableFile: (filePath) =>
+        filePath === "D:\\Windows\\System32\\reg.exe" ||
+        filePath === "C:\\Windows\\System32\\reg.exe",
+    });
+
+    expect(
+      _private.locateWindowsRegExe({
+        SystemRoot: "D:\\Windows",
+      }),
+    ).toBe("D:\\Windows\\System32\\reg.exe");
+  });
 });
