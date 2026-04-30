@@ -399,6 +399,16 @@ function totalSignalCountForEntry(entry: {
   );
 }
 
+function promotionGateSignalCountForEntry(entry: {
+  recallCount?: number;
+  groundedCount?: number;
+}): number {
+  return (
+    Math.max(0, Math.floor(entry.recallCount ?? 0)) +
+    Math.max(0, Math.floor(entry.groundedCount ?? 0))
+  );
+}
+
 function calculateConsolidationComponent(recallDays: string[]): number {
   if (recallDays.length === 0) {
     return 0;
@@ -1252,7 +1262,11 @@ export async function rankShortTermPromotionCandidates(
     if (signalCount <= 0) {
       continue;
     }
-    if (signalCount < minRecallCount) {
+    const promotionGateSignalCount = promotionGateSignalCountForEntry({
+      recallCount,
+      groundedCount,
+    });
+    if (promotionGateSignalCount < minRecallCount) {
       continue;
     }
 
@@ -1437,7 +1451,7 @@ function relocateCandidateRange(
     };
   }
 
-  const maxSpan = Math.min(lines.length, Math.max(preferredSpan + 3, 8));
+  const maxSpan = Math.min(lines.length, Math.max(preferredSpan + 15, 20));
   let bestMatch:
     | { startLine: number; endLine: number; snippet: string; quality: number; distance: number }
     | undefined;
@@ -1451,15 +1465,25 @@ function relocateCandidateRange(
         continue;
       }
       const distance = Math.abs(startLine - candidate.startLine);
-      if (
-        !bestMatch ||
-        comparison.quality > bestMatch.quality ||
-        (comparison.quality === bestMatch.quality && distance < bestMatch.distance) ||
-        (comparison.quality === bestMatch.quality &&
-          distance === bestMatch.distance &&
-          Math.abs(span - preferredSpan) <
-            Math.abs(bestMatch.endLine - bestMatch.startLine + 1 - preferredSpan))
-      ) {
+      let shouldReplace = false;
+      if (!bestMatch) {
+        shouldReplace = true;
+      } else if (comparison.quality > bestMatch.quality) {
+        shouldReplace = true;
+      } else if (comparison.quality === bestMatch.quality) {
+        const bestSpan = bestMatch.endLine - bestMatch.startLine + 1;
+        if (comparison.quality === 2) {
+          shouldReplace =
+            distance < bestMatch.distance ||
+            (span < bestSpan && distance <= bestMatch.distance + 1);
+        } else {
+          shouldReplace =
+            distance < bestMatch.distance ||
+            (distance === bestMatch.distance &&
+              Math.abs(span - preferredSpan) < Math.abs(bestSpan - preferredSpan));
+        }
+      }
+      if (shouldReplace) {
         bestMatch = {
           startLine,
           endLine,
@@ -1586,16 +1610,11 @@ export async function applyShortTermPromotions(
         if (candidate.score < minScore) {
           return false;
         }
-        const candidateSignalCount = Math.max(
-          0,
-          candidate.signalCount ??
-            totalSignalCountForEntry({
-              recallCount: candidate.recallCount,
-              dailyCount: candidate.dailyCount,
-              groundedCount: candidate.groundedCount,
-            }),
-        );
-        if (candidateSignalCount < minRecallCount) {
+        const candidatePromotionGateSignalCount = promotionGateSignalCountForEntry({
+          recallCount: candidate.recallCount,
+          groundedCount: candidate.groundedCount,
+        });
+        if (candidatePromotionGateSignalCount < minRecallCount) {
           return false;
         }
         if (Math.max(candidate.uniqueQueries, candidate.recallDays.length) < minUniqueQueries) {
