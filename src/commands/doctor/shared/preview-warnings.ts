@@ -146,6 +146,21 @@ export async function collectDoctorPreviewWarnings(params: {
     warnings.push(...collectCodexRouteWarnings({ cfg: params.cfg, env }));
   }
 
+  if (hasChannelConfig) {
+    const {
+      collectTelegramReplyToStreamingConflictWarnings,
+      scanTelegramReplyToStreamingConflict,
+    } = await import("./telegram-replyto-streaming.js");
+    const telegramReplyToHits = scanTelegramReplyToStreamingConflict(params.cfg);
+    if (telegramReplyToHits.length > 0) {
+      warnings.push(
+        ...collectTelegramReplyToStreamingConflictWarnings({
+          hits: telegramReplyToHits,
+        }),
+      );
+    }
+  }
+
   if (hasPluginLoadPaths(params.cfg)) {
     const { collectBundledPluginLoadPathWarnings, scanBundledPluginLoadPathMigrations } =
       await import("./bundled-plugin-load-paths.js");

@@ -392,4 +392,44 @@ describe("doctor preview warnings", () => {
     ]);
     expect(warnings.join("\n")).not.toContain("stale plugin reference");
   });
+
+  it("surfaces a Telegram replyToMode/toolProgress conflict warning when both are set", async () => {
+    manifestState.plugins = [channelManifest("telegram", "telegram")];
+
+    const warnings = await collectDoctorPreviewWarnings({
+      cfg: {
+        channels: {
+          telegram: {
+            botToken: "123:abc",
+            replyToMode: "first",
+          },
+        },
+      },
+      doctorFixCommand: "openclaw doctor --fix",
+    });
+
+    const replyToWarning = warnings.find((entry) =>
+      entry.includes("streaming.preview.toolProgress"),
+    );
+    expect(replyToWarning).toBeDefined();
+    expect(replyToWarning).toContain('replyToMode: "first"');
+    expect(replyToWarning).toContain("channels.telegram");
+  });
+
+  it("does not surface the Telegram replyToMode warning when replyToMode is unset", async () => {
+    manifestState.plugins = [channelManifest("telegram", "telegram")];
+
+    const warnings = await collectDoctorPreviewWarnings({
+      cfg: {
+        channels: {
+          telegram: {
+            botToken: "123:abc",
+          },
+        },
+      },
+      doctorFixCommand: "openclaw doctor --fix",
+    });
+
+    expect(warnings.some((entry) => entry.includes("streaming.preview.toolProgress"))).toBe(false);
+  });
 });
