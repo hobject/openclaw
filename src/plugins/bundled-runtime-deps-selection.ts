@@ -290,6 +290,23 @@ function isBundledProviderConfiguredForRuntimeDeps(params: {
   );
 }
 
+function isBundledLibraryExtensionConfiguredForRuntimeDeps(pluginDir: string): boolean {
+  try {
+    fs.accessSync(path.join(pluginDir, "openclaw.plugin.json"));
+    return false;
+  } catch {}
+  const pkg = readRuntimeDepsJsonObject(path.join(pluginDir, "package.json"));
+  const openclaw = pkg?.openclaw;
+  if (!openclaw || typeof openclaw !== "object" || Array.isArray(openclaw)) {
+    return false;
+  }
+  const bundle = (openclaw as JsonObject).bundle;
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
+    return false;
+  }
+  return (bundle as JsonObject).stageRuntimeDependencies === true;
+}
+
 export function isBundledPluginConfiguredForRuntimeDeps(params: {
   config: OpenClawConfig;
   plugins: NormalizedPluginsConfig;
@@ -298,6 +315,14 @@ export function isBundledPluginConfiguredForRuntimeDeps(params: {
   includeConfiguredChannels?: boolean;
   manifestCache?: BundledPluginRuntimeDepsManifestCache;
 }): boolean {
+  // Library extensions (no openclaw.plugin.json) opt into runtime
+  // dependency installation through stageRuntimeDependencies alone.
+  // They are loaded on-demand and have no channel/slot activation;
+  // the bundle flag is their sole signal. Because they are not
+  // user-facing plugins, they bypass all plugin activation gates.
+  if (isBundledLibraryExtensionConfiguredForRuntimeDeps(params.pluginDir)) {
+    return true;
+  }
   if (
     !passesRuntimeDepsPluginPolicy({
       pluginId: params.pluginId,
@@ -441,6 +466,9 @@ function shouldIncludeBundledPluginRuntimeDeps(params: {
     return true;
   }
   if (scopedToPluginIds) {
+    if (isBundledLibraryExtensionConfiguredForRuntimeDeps(params.pluginDir)) {
+      return true;
+    }
     if (!params.plugins) {
       return true;
     }
