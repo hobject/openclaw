@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { SessionManager, type SessionEntry } from "@mariozechner/pi-coding-agent";
 import { deriveSessionTotalTokens, hasNonzeroUsage, normalizeUsage } from "../agents/usage.js";
+import { extractInboundSenderLabel } from "../auto-reply/reply/strip-inbound-meta.js";
 import { jsonUtf8Bytes } from "../infra/json-utf8-bytes.js";
 import { hasInterSessionUserProvenance } from "../sessions/input-provenance.js";
 import { extractAssistantVisibleText } from "../shared/chat-message-content.js";
@@ -26,6 +27,7 @@ type SessionTitleFieldsCacheEntry = SessionTitleFields & {
   size: number;
 };
 
+const RUNTIME_CONTEXT_CUSTOM_TYPE = "openclaw.runtime-context";
 const sessionTitleFieldsCache = new Map<string, SessionTitleFieldsCacheEntry>();
 const MAX_SESSION_TITLE_FIELDS_CACHE_ENTRIES = 5000;
 
@@ -89,6 +91,54 @@ export function attachOpenClawTranscriptMeta(
       ...meta,
     },
   };
+}
+
+function isRuntimeContextEntry(entry: unknown): entry is Record<string, unknown> {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+    return false;
+  }
+  const record = entry as Record<string, unknown>;
+  return record.type === "custom_message" && record.customType === RUNTIME_CONTEXT_CUSTOM_TYPE;
+}
+
+function extractRuntimeContextSenderLabel(entry: Record<string, unknown>): string | null {
+  if (typeof entry.content !== "string") {
+    return null;
+  }
+  return extractInboundSenderLabel(entry.content);
+}
+
+function attachSenderLabelToPreviousUser(messages: unknown[], senderLabel: string | null): boolean {
+  if (!senderLabel) {
+    return false;
+  }
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      continue;
+    }
+    const record = message as Record<string, unknown>;
+    const role =
+      typeof record.role === "string" ? normalizeLowercaseStringOrEmpty(record.role) : "";
+    if (!role) {
+      continue;
+    }
+    if (role === "system") {
+      continue;
+    }
+    if (role !== "user") {
+      return false;
+    }
+    if (record.senderLabel === senderLabel) {
+      return false;
+    }
+    messages[i] = {
+      ...record,
+      senderLabel,
+    };
+    return true;
+  }
+  return false;
 }
 
 export function readSessionMessages(
@@ -166,6 +216,12 @@ export function readSessionMessages(
     }
     try {
       const parsed = JSON.parse(line);
+      if (isRuntimeContextEntry(parsed)) {
+        const runtimeSenderLabel = extractRuntimeContextSenderLabel(parsed);
+        attachSenderLabelToPreviousUser(messages, runtimeSenderLabel);
+        continue;
+      }
+
       if (parsed?.message) {
         messageSeq += 1;
         messages.push(
