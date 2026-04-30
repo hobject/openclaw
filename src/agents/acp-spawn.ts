@@ -147,6 +147,7 @@ type SpawnAcpResultFields = {
   mode?: SpawnAcpMode;
   streamLogPath?: string;
   note?: string;
+  pid?: number;
 };
 
 type SpawnAcpAcceptedResult = SpawnAcpResultFields & {
@@ -1312,6 +1313,7 @@ export async function spawnAcpDirect(
       cwd: runtimeCwd,
     });
     initializedRuntime = initializedSession.runtimeCloseHandle;
+    const initializedPid = initializedSession.initialized.handle.pid;
 
     if (preparedBinding) {
       ({ binding } = await bindPreparedAcpThread({
@@ -1462,6 +1464,7 @@ export async function spawnAcpDirect(
       runId: childRunId,
       mode: spawnMode,
       ...(streamLogPath ? { streamLogPath } : {}),
+      ...(typeof initializedPid === "number" ? { pid: initializedPid } : {}),
       note: spawnMode === "session" ? ACP_SPAWN_SESSION_ACCEPTED_NOTE : ACP_SPAWN_ACCEPTED_NOTE,
     };
   }
@@ -1494,6 +1497,7 @@ export async function spawnAcpDirect(
     childSessionKey: sessionKey,
     runId: childRunId,
     mode: spawnMode,
+    ...(typeof initializedPid === "number" ? { pid: initializedPid } : {}),
     note: spawnMode === "session" ? ACP_SPAWN_SESSION_ACCEPTED_NOTE : ACP_SPAWN_ACCEPTED_NOTE,
   };
 }
