@@ -12,8 +12,10 @@ import {
 import { updateAuthProfileStoreWithLock } from "../agents/auth-profiles/store.js";
 import { resolveMemorySearchConfig } from "../agents/memory-search.js";
 import { loadModelCatalog } from "../agents/model-catalog.js";
+import { splitTrailingAuthProfile } from "../agents/model-ref-profile.js";
 import {
   completeWithPreparedSimpleCompletionModel,
+  prepareSimpleCompletionModel,
   prepareSimpleCompletionModelForAgent,
 } from "../agents/simple-completion-runtime.js";
 import { getRuntimeConfig } from "../config/config.js";
@@ -572,6 +574,25 @@ function requireProviderModelOverride(
   };
 }
 
+function resolveQualifiedModelRunOverride(
+  raw: string | undefined,
+): { provider: string; model: string; profileId?: string } | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const split = splitTrailingAuthProfile(trimmed);
+  const override = resolveModelRefOverride(split.model);
+  if (!override.provider || !override.model) {
+    return undefined;
+  }
+  return {
+    provider: override.provider,
+    model: override.model,
+    ...(split.profile ? { profileId: split.profile } : {}),
+  };
+}
+
 function collectModelRunText(content: Array<{ type: string; text?: string }>): string {
   return content
     .map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : ""))
@@ -643,16 +664,30 @@ async function runModelRun(params: {
         ]
       : params.prompt;
   if (params.transport === "local") {
-    const prepared = await prepareSimpleCompletionModelForAgent({
-      cfg,
-      agentId,
-      modelRef: params.model,
-      allowMissingApiKeyModes: ["aws-sdk"],
-      skipPiDiscovery: true,
-    });
+    const override = resolveQualifiedModelRunOverride(params.model);
+    const agentDir = resolveAgentDir(cfg, agentId);
+    const prepared = override
+      ? await prepareSimpleCompletionModel({
+          cfg,
+          provider: override.provider,
+          modelId: override.model,
+          agentDir,
+          ...(override.profileId ? { profileId: override.profileId } : {}),
+          allowMissingApiKeyModes: ["aws-sdk"],
+          skipPiDiscovery: true,
+        })
+      : await prepareSimpleCompletionModelForAgent({
+          cfg,
+          agentId,
+          modelRef: params.model,
+          allowMissingApiKeyModes: ["aws-sdk"],
+          skipPiDiscovery: true,
+        });
     if ("error" in prepared) {
       throw new Error(prepared.error);
     }
+    const selectedProvider = prepared.model.provider;
+    const selectedModel = prepared.model.id;
     const result = await completeWithPreparedSimpleCompletionModel({
       model: prepared.model,
       auth: prepared.auth,
@@ -676,15 +711,15 @@ async function runModelRun(params: {
     const text = collectModelRunText(result.content);
     if (!text) {
       throw new Error(
-        `No text output returned for provider "${prepared.selection.provider}" model "${prepared.selection.modelId}".`,
+        `No text output returned for provider "${selectedProvider}" model "${selectedModel}".`,
       );
     }
     return {
       ok: true,
       capability: "model.run",
       transport: "local" as const,
-      provider: prepared.selection.provider,
-      model: prepared.selection.modelId,
+      provider: selectedProvider,
+      model: selectedModel,
       attempts: [],
       ...(imageFiles.length > 0
         ? {
