@@ -46,6 +46,7 @@ export type ChatHost = ChatInputHistoryState & {
   chatStream: string | null;
   connected: boolean;
   chatAttachments: ChatAttachment[];
+  chatDeferredMessages?: unknown[];
   chatQueue: ChatQueueItem[];
   chatRunId: string | null;
   chatSending: boolean;
@@ -613,6 +614,7 @@ async function clearChatHistory(host: ChatHost) {
   try {
     await host.client.request("sessions.reset", { key: host.sessionKey });
     host.chatMessages = [];
+    host.chatDeferredMessages = [];
     host.chatSideResult = null;
     host.chatSideResultTerminalRuns?.clear();
     host.chatStream = null;
