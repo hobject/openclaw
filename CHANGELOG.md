@@ -39,6 +39,10 @@ Docs: https://docs.openclaw.ai
 - Security policy: classify media/base64 decode and format-conversion overhead after configured acceptance limits as performance-only for GHSA triage unless a report demonstrates a limit bypass, crash, exhaustion, data exposure, or another boundary bypass. (#74311)
 - Security/OpenGrep: add a precise OpenGrep rulepack, source-rule compiler, provenance metadata check, and PR/full scan workflows that validate first-party code and rulepack-only changes while uploading SARIF to GitHub Code Scanning. (#69483) Thanks @jesse-merhi.
 
+### Changes
+
+- Bonjour: add `plugins.entries.bonjour.config.instanceName` to override the mDNS service instance name, so multi-gateway hosts can advertise distinct names instead of relying on the shared machine display name and getting auto-suffixed `(2)` on every restart. Fixes #54467. Thanks @jeffjhunter.
+
 ### Fixes
 
 - Security/outbound: strip re-formed HTML tags during plain-text sanitization so nested tag fragments cannot leave a CodeQL-detected `<script>` sequence behind. Thanks @vincentkoc.
