@@ -24,6 +24,7 @@ import {
 import {
   logSessionStateChange,
   resetDiagnosticStateForTest,
+  resolveStuckSessionAbortMs,
   resolveStuckSessionWarnMs,
   startDiagnosticHeartbeat,
 } from "./diagnostic.js";
@@ -158,6 +159,124 @@ describe("stuck session diagnostics threshold", () => {
       ageMs: expect.any(Number),
       queueDepth: 0,
     });
+  });
+
+  it("aborts stuck sessions after diagnostics.stuckSessionAbortMs", async () => {
+    const events: Array<{ type: string; recovered?: boolean }> = [];
+    const recoverStuckSession = vi.fn(() => true);
+    const unsubscribe = onDiagnosticEvent((event) => {
+      events.push({
+        type: event.type,
+        recovered: "recovered" in event ? event.recovered : undefined,
+      });
+    });
+    try {
+      startDiagnosticHeartbeat(
+        {
+          diagnostics: {
+            enabled: true,
+            stuckSessionWarnMs: 30_000,
+            stuckSessionAbortMs: 60_000,
+          },
+        },
+        { recoverStuckSession },
+      );
+      logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "processing" });
+      vi.advanceTimersByTime(91_000);
+      vi.runAllTicks();
+      await Promise.resolve();
+    } finally {
+      unsubscribe();
+    }
+
+    expect(recoverStuckSession).toHaveBeenCalledTimes(2);
+    expect(recoverStuckSession).toHaveBeenLastCalledWith({
+      sessionId: "s1",
+      sessionKey: "main",
+      ageMs: 90_000,
+      queueDepth: 0,
+      reason: "stuck-timeout",
+    });
+    expect(events.filter((event) => event.type === "session.stuck")).toHaveLength(1);
+    expect(events).toContainEqual({ type: "session.aborted", recovered: true });
+    expect(diagnosticSessionStates.get("main")?.state).toBe("idle");
+  });
+
+  it("retries stuck session recovery after a recovery failure", async () => {
+    const recoverStuckSession = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error("temporary failure"))
+      .mockResolvedValueOnce(true);
+
+    startDiagnosticHeartbeat(
+      {
+        diagnostics: {
+          enabled: true,
+          stuckSessionWarnMs: 30_000,
+          stuckSessionAbortMs: 60_000,
+        },
+      },
+      { recoverStuckSession },
+    );
+    logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "processing" });
+
+    vi.advanceTimersByTime(91_000);
+    vi.runAllTicks();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(recoverStuckSession).toHaveBeenCalledTimes(2);
+    expect(diagnosticSessionStates.get("main")?.stuckAbortRequestedAt).toBeUndefined();
+
+    vi.advanceTimersByTime(30_000);
+    vi.runAllTicks();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(recoverStuckSession).toHaveBeenCalledTimes(3);
+    expect(diagnosticSessionStates.get("main")?.state).toBe("idle");
+  });
+
+  it("does not let late stuck recovery clobber naturally recovered new work", async () => {
+    let resolveRecovery: ((recovered: boolean) => void) | undefined;
+    const recoverStuckSession = vi.fn((params: { reason?: string }) => {
+      if (params.reason !== "stuck-timeout") {
+        return false;
+      }
+      return new Promise<boolean>((resolve) => {
+        resolveRecovery = resolve;
+      });
+    });
+
+    startDiagnosticHeartbeat(
+      {
+        diagnostics: {
+          enabled: true,
+          stuckSessionWarnMs: 30_000,
+          stuckSessionAbortMs: 60_000,
+        },
+      },
+      { recoverStuckSession },
+    );
+    logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "processing" });
+
+    vi.advanceTimersByTime(91_000);
+    vi.runAllTicks();
+    await Promise.resolve();
+
+    expect(recoverStuckSession).toHaveBeenCalledTimes(2);
+
+    logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "idle" });
+    logSessionStateChange({ sessionId: "s1", sessionKey: "main", state: "processing" });
+
+    resolveRecovery?.(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const state = diagnosticSessionStates.get("main");
+    expect(state?.state).toBe("processing");
+    expect(state?.stuckAbortRequestedAt).toBeUndefined();
   });
 
   it("starts and stops the stability recorder with the heartbeat lifecycle", () => {
@@ -342,6 +461,14 @@ describe("stuck session diagnostics threshold", () => {
     expect(resolveStuckSessionWarnMs({ diagnostics: { stuckSessionWarnMs: -1 } })).toBe(120_000);
     expect(resolveStuckSessionWarnMs({ diagnostics: { stuckSessionWarnMs: 0 } })).toBe(120_000);
     expect(resolveStuckSessionWarnMs()).toBe(120_000);
+    expect(
+      resolveStuckSessionAbortMs({
+        diagnostics: { stuckSessionWarnMs: 60_000, stuckSessionAbortMs: 30_000 },
+      }),
+    ).toBeUndefined();
+    expect(resolveStuckSessionAbortMs({ diagnostics: { stuckSessionWarnMs: 60_000 } })).toBe(
+      900_000,
+    );
   });
 });
 

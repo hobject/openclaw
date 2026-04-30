@@ -151,6 +151,14 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
             description:
               "Age threshold in milliseconds for emitting stuck-session warnings while a session remains in processing state. Increase for long multi-tool turns to reduce false positives; decrease for faster hang detection.",
           },
+          stuckSessionAbortMs: {
+            type: "integer",
+            exclusiveMinimum: 0,
+            maximum: 9007199254740991,
+            title: "Stuck Session Abort Threshold (ms)",
+            description:
+              "Age threshold in milliseconds for aborting a stuck processing session after warnings have fired. Set greater than diagnostics.stuckSessionWarnMs; invalid or lower values disable automatic stuck-session recovery.",
+          },
           otel: {
             type: "object",
             properties: {
@@ -24350,6 +24358,11 @@ export const GENERATED_BASE_CONFIG_SCHEMA: BaseConfigSchemaResponse = {
     "diagnostics.stuckSessionWarnMs": {
       label: "Stuck Session Warning Threshold (ms)",
       help: "Age threshold in milliseconds for emitting stuck-session warnings while a session remains in processing state. Increase for long multi-tool turns to reduce false positives; decrease for faster hang detection.",
+      tags: ["observability", "storage"],
+    },
+    "diagnostics.stuckSessionAbortMs": {
+      label: "Stuck Session Abort Threshold (ms)",
+      help: "Age threshold in milliseconds for aborting a stuck processing session after warnings have fired. Set greater than diagnostics.stuckSessionWarnMs; invalid or lower values disable automatic stuck-session recovery.",
       tags: ["observability", "storage"],
     },
     "diagnostics.otel.enabled": {
