@@ -66,6 +66,7 @@ vi.mock("../config/paths.js", () => ({
   get isNixMode() {
     return configMocks.isNixMode.value;
   },
+  resolveStateDir: vi.fn(() => "/tmp/openclaw-state"),
 }));
 
 vi.mock("../config/runtime-overrides.js", () => ({
@@ -266,13 +267,13 @@ describe("gateway startup config recovery", () => {
           },
         },
       },
-    } as OpenClawConfig;
+    } as unknown as OpenClawConfig;
     const autoEnabledConfig = {
       ...sourceConfig,
       channels: {
         telegram: { enabled: true },
       },
-    } as OpenClawConfig;
+    } as unknown as OpenClawConfig;
     const initialSnapshot = {
       ...buildTestConfigSnapshot({
         path: configPath,
