@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/config.js";
 import {
+  buildPluginRegistrySnapshotReport,
   enablePluginInConfig,
   loadConfig,
   refreshPluginRegistry,
   resetPluginsCliTestState,
+  runtimeErrors,
   runPluginsCommand,
   writeConfigFile,
 } from "./plugins-cli-test-helpers.js";
@@ -13,6 +15,15 @@ describe("plugins cli policy mutations", () => {
   beforeEach(() => {
     resetPluginsCliTestState();
   });
+
+  function mockPluginRegistry(ids: string[]) {
+    buildPluginRegistrySnapshotReport.mockReturnValue({
+      plugins: ids.map((id) => ({ id })),
+      diagnostics: [],
+      registrySource: "derived",
+      registryDiagnostics: [],
+    });
+  }
 
   it("refreshes the persisted plugin registry after enabling a plugin", async () => {
     const enabledConfig = {
@@ -27,6 +38,7 @@ describe("plugins cli policy mutations", () => {
       config: enabledConfig,
       enabled: true,
     });
+    mockPluginRegistry(["alpha"]);
 
     await runPluginsCommand(["plugins", "enable", "alpha"]);
 
@@ -46,6 +58,7 @@ describe("plugins cli policy mutations", () => {
         },
       },
     } as OpenClawConfig);
+    mockPluginRegistry(["alpha"]);
 
     await runPluginsCommand(["plugins", "disable", "alpha"]);
 
@@ -57,4 +70,22 @@ describe("plugins cli policy mutations", () => {
       reason: "policy-changed",
     });
   });
+
+  it.each(["enable", "disable"] as const)(
+    "rejects %s for a plugin that is not discovered",
+    async (command) => {
+      mockPluginRegistry(["alpha"]);
+
+      await expect(runPluginsCommand(["plugins", command, "missing-plugin"])).rejects.toThrow(
+        "__exit__:1",
+      );
+
+      expect(runtimeErrors).toContain(
+        "Plugin not found: missing-plugin. Run `openclaw plugins list` to see installed plugins.",
+      );
+      expect(enablePluginInConfig).not.toHaveBeenCalled();
+      expect(writeConfigFile).not.toHaveBeenCalled();
+      expect(refreshPluginRegistry).not.toHaveBeenCalled();
+    },
+  );
 });

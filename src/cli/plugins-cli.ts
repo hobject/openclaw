@@ -142,6 +142,17 @@ function formatRegistryState(state: "missing" | "fresh" | "stale"): string {
   return theme.warn(state);
 }
 
+function reportMissingPlugin(id: string) {
+  defaultRuntime.error(
+    `Plugin not found: ${id}. Run \`openclaw plugins list\` to see installed plugins.`,
+  );
+  return defaultRuntime.exit(1);
+}
+
+function matchesPluginId(plugin: { id: string }, id: string) {
+  return plugin.id === id;
+}
+
 export function registerPluginsCli(program: Command) {
   const plugins = program
     .command("plugins")
@@ -563,12 +574,17 @@ export function registerPluginsCli(program: Command) {
     .argument("<id>", "Plugin id")
     .action(async (id: string) => {
       const { enablePluginInConfig } = await import("../plugins/enable.js");
+      const { buildPluginRegistrySnapshotReport } = await import("../plugins/status.js");
       const { applySlotSelectionForPlugin, logSlotWarnings } =
         await import("./plugins-command-helpers.js");
       const { refreshPluginRegistryAfterConfigMutation } =
         await import("./plugins-registry-refresh.js");
       const snapshot = await readConfigFileSnapshot();
       const cfg = (snapshot.sourceConfig ?? snapshot.config) as OpenClawConfig;
+      const report = buildPluginRegistrySnapshotReport({ config: cfg });
+      if (!report.plugins.some((plugin) => matchesPluginId(plugin, id))) {
+        return reportMissingPlugin(id);
+      }
       const enableResult = enablePluginInConfig(cfg, id);
       let next: OpenClawConfig = enableResult.config;
       const slotResult = applySlotSelectionForPlugin(next, id);
@@ -601,11 +617,16 @@ export function registerPluginsCli(program: Command) {
     .description("Disable a plugin in config")
     .argument("<id>", "Plugin id")
     .action(async (id: string) => {
+      const { buildPluginRegistrySnapshotReport } = await import("../plugins/status.js");
       const { setPluginEnabledInConfig } = await import("./plugins-config.js");
       const { refreshPluginRegistryAfterConfigMutation } =
         await import("./plugins-registry-refresh.js");
       const snapshot = await readConfigFileSnapshot();
       const cfg = (snapshot.sourceConfig ?? snapshot.config) as OpenClawConfig;
+      const report = buildPluginRegistrySnapshotReport({ config: cfg });
+      if (!report.plugins.some((plugin) => matchesPluginId(plugin, id))) {
+        return reportMissingPlugin(id);
+      }
       const next = setPluginEnabledInConfig(cfg, id, false);
       await replaceConfigFile({
         nextConfig: next,
