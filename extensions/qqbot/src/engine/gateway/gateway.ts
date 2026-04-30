@@ -59,7 +59,7 @@ export async function startGateway(ctx: CoreGatewayContext): Promise<void> {
 
   // ---- 2. Validate ----
   if (!account.appId || !account.clientSecret) {
-    throw new Error("QQBot not configured (missing appId or clientSecret)");
+    throw new Error("QQBot not configured. Set QQBOT_APP_ID and QQBOT_CLIENT_SECRET env vars, or run `openclaw configure`. See: https://docs.openclaw.ai/channels/qqbot");
   }
 
   // ---- 3. Diagnostics ----
