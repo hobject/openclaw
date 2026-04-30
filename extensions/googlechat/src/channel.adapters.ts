@@ -30,11 +30,26 @@ import {
   type OpenClawConfig,
 } from "./channel.deps.runtime.js";
 import { resolveGoogleChatGroupRequireMention } from "./group-policy.js";
+import { isGoogleChatThreadResourceName } from "./thread-resource.js";
 
 const loadGoogleChatChannelRuntime = createLazyRuntimeNamedExport(
   () => import("./channel.runtime.js"),
   "googleChatChannelRuntime",
 );
+
+function normalizeGoogleChatThreadResourceName(value?: string | number | null): string | undefined {
+  return typeof value === "string" && isGoogleChatThreadResourceName(value) ? value : undefined;
+}
+
+function resolveGoogleChatOutboundThread(params: {
+  threadId?: string | number | null;
+  replyToId?: string | null;
+}): string | undefined {
+  return (
+    normalizeGoogleChatThreadResourceName(params.replyToId) ??
+    normalizeGoogleChatThreadResourceName(params.threadId)
+  );
+}
 
 export const formatAllowFromEntry = (entry: string) =>
   normalizeLowercaseStringOrEmpty(
@@ -108,6 +123,25 @@ export const googlechatThreadingAdapter = {
     resolveReplyToMode: (account: ResolvedGoogleChatAccount, _chatType?: string | null) =>
       account.config.replyToMode,
     fallback: "off" as const,
+  },
+  buildToolContext: (params: { context?: { MessageThreadId?: string | number; To?: string } }) => {
+    const currentThreadTs = normalizeGoogleChatThreadResourceName(params.context?.MessageThreadId);
+    if (!currentThreadTs) {
+      return {};
+    }
+    return { currentThreadTs };
+  },
+  resolveReplyTransport: ({
+    threadId,
+    replyToId,
+  }: {
+    cfg?: OpenClawConfig;
+    accountId?: string | null;
+    threadId?: string | number | null;
+    replyToId?: string | null;
+  }) => {
+    const thread = resolveGoogleChatOutboundThread({ threadId, replyToId });
+    return thread ? { replyToId: thread, threadId: null } : null;
   },
 };
 
@@ -191,8 +225,7 @@ export const googlechatOutboundAdapter = {
         accountId,
       });
       const space = await resolveGoogleChatOutboundSpace({ account, target: to });
-      const thread =
-        typeof threadId === "number" ? String(threadId) : (threadId ?? replyToId ?? undefined);
+      const thread = resolveGoogleChatOutboundThread({ threadId, replyToId });
       const { sendGoogleChatMessage } = await loadGoogleChatChannelRuntime();
       const result = await sendGoogleChatMessage({
         account,
@@ -236,8 +269,7 @@ export const googlechatOutboundAdapter = {
         accountId,
       });
       const space = await resolveGoogleChatOutboundSpace({ account, target: to });
-      const thread =
-        typeof threadId === "number" ? String(threadId) : (threadId ?? replyToId ?? undefined);
+      const thread = resolveGoogleChatOutboundThread({ threadId, replyToId });
       const maxBytes = resolveChannelMediaMaxBytes({
         cfg: cfg,
         resolveChannelLimitMb: ({ cfg, accountId }) =>

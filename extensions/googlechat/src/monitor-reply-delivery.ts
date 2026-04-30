@@ -6,11 +6,22 @@ import type { OpenClawConfig } from "../runtime-api.js";
 import type { ResolvedGoogleChatAccount } from "./accounts.js";
 import {
   deleteGoogleChatMessage,
+  isGoogleChatThreadResourceName,
   sendGoogleChatMessage,
   updateGoogleChatMessage,
   uploadGoogleChatAttachment,
 } from "./api.js";
 import type { GoogleChatCoreRuntime, GoogleChatRuntimeEnv } from "./monitor-types.js";
+
+function resolveOutboundThread(
+  payloadReplyToId: string | undefined,
+  inboundThreadId: string | undefined,
+): string | undefined {
+  if (isGoogleChatThreadResourceName(payloadReplyToId)) {
+    return payloadReplyToId;
+  }
+  return isGoogleChatThreadResourceName(inboundThreadId) ? inboundThreadId : undefined;
+}
 
 export async function deliverGoogleChatReply(params: {
   payload: { text?: string; mediaUrls?: string[]; mediaUrl?: string; replyToId?: string };
@@ -21,8 +32,10 @@ export async function deliverGoogleChatReply(params: {
   config: OpenClawConfig;
   statusSink?: (patch: { lastInboundAt?: number; lastOutboundAt?: number }) => void;
   typingMessageName?: string;
+  inboundThreadId: string | undefined;
 }): Promise<void> {
   const { payload, account, spaceId, runtime, core, config, statusSink } = params;
+  const outboundThread = resolveOutboundThread(payload.replyToId, params.inboundThreadId);
   // Clear this whenever the typing message is deleted or unavailable; otherwise
   // text delivery can keep retrying a dead message and drop content.
   let typingMessageName = params.typingMessageName;
@@ -70,7 +83,7 @@ export async function deliverGoogleChatReply(params: {
       account,
       space: spaceId,
       text: chunk,
-      thread: payload.replyToId,
+      thread: outboundThread,
     });
   };
   await deliverTextOrMediaReply({
@@ -125,7 +138,7 @@ export async function deliverGoogleChatReply(params: {
           account,
           space: spaceId,
           text: caption,
-          thread: payload.replyToId,
+          thread: outboundThread,
           attachments: [
             { attachmentUploadToken: upload.attachmentUploadToken, contentName: loaded.fileName },
           ],
