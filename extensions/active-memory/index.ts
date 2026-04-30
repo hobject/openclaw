@@ -2045,6 +2045,12 @@ function getModelRef(
   return undefined;
 }
 
+function resolveEmbeddedRecallTimeoutMs(config: ResolvedActiveRecallPluginConfig): number {
+  // The embedded runner timeout must include setup grace; otherwise startup can
+  // consume the whole configured model budget before recall starts.
+  return config.timeoutMs + setupGraceTimeoutMs;
+}
+
 async function runRecallSubagent(params: {
   api: OpenClawPluginApi;
   config: ResolvedActiveRecallPluginConfig;
@@ -2133,7 +2139,7 @@ async function runRecallSubagent(params: {
       prompt,
       provider: modelRef.provider,
       model: modelRef.model,
-      timeoutMs: params.config.timeoutMs,
+      timeoutMs: resolveEmbeddedRecallTimeoutMs(params.config),
       runId: subagentSessionId,
       trigger: "manual",
       toolsAllow: ["memory_recall", "memory_search", "memory_get"],
@@ -2279,7 +2285,7 @@ async function maybeResolveActiveRecall(params: {
   const controller = new AbortController();
   const TIMEOUT_SENTINEL = Symbol("timeout");
   let sessionFile: string | undefined;
-  const watchdogTimeoutMs = params.config.timeoutMs + setupGraceTimeoutMs;
+  const watchdogTimeoutMs = resolveEmbeddedRecallTimeoutMs(params.config);
   const timeoutId = setTimeout(() => {
     controller.abort(new Error(`active-memory timeout after ${watchdogTimeoutMs}ms`));
   }, watchdogTimeoutMs);
@@ -2534,7 +2540,7 @@ export default definePluginEntry({
       },
     });
 
-    const beforePromptBuildTimeoutMs = config.timeoutMs + setupGraceTimeoutMs;
+    const beforePromptBuildTimeoutMs = resolveEmbeddedRecallTimeoutMs(config);
     api.on(
       "before_prompt_build",
       async (event, ctx) => {

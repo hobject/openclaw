@@ -2172,16 +2172,20 @@ describe("active-memory plugin", () => {
 
   it("does not spend the model timeout budget on active-memory subagent setup", async () => {
     const CONFIGURED_TIMEOUT_MS = 10;
+    const SETUP_GRACE_TIMEOUT_MS = 100;
     __testing.setMinimumTimeoutMsForTests(1);
-    __testing.setSetupGraceTimeoutMsForTests(100);
+    __testing.setSetupGraceTimeoutMsForTests(SETUP_GRACE_TIMEOUT_MS);
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: CONFIGURED_TIMEOUT_MS,
       logging: true,
     };
     plugin.register(api as unknown as OpenClawPluginApi);
-    runEmbeddedPiAgent.mockImplementationOnce(async () => {
+    runEmbeddedPiAgent.mockImplementationOnce(async (params: { timeoutMs?: number }) => {
       await new Promise((resolve) => setTimeout(resolve, CONFIGURED_TIMEOUT_MS + 30));
+      if ((params.timeoutMs ?? 0) <= CONFIGURED_TIMEOUT_MS + 30) {
+        throw new Error("embedded active-memory runner timed out before setup grace elapsed");
+      }
       return { payloads: [{ text: "remember the ramen place" }] };
     });
 
@@ -2196,7 +2200,9 @@ describe("active-memory plugin", () => {
     );
 
     expect(result?.prependContext).toContain("remember the ramen place");
-    expect(runEmbeddedPiAgent.mock.calls.at(-1)?.[0]?.timeoutMs).toBe(CONFIGURED_TIMEOUT_MS);
+    expect(runEmbeddedPiAgent.mock.calls.at(-1)?.[0]?.timeoutMs).toBe(
+      CONFIGURED_TIMEOUT_MS + SETUP_GRACE_TIMEOUT_MS,
+    );
     const infoLines = vi
       .mocked(api.logger.info)
       .mock.calls.map((call: unknown[]) => String(call[0]));
@@ -2260,7 +2266,7 @@ describe("active-memory plugin", () => {
     expect(warnLines.some((line: string) => line.includes("before_prompt_build"))).toBe(true);
   });
 
-  it("honors configured timeoutMs values above the former 60 000 ms ceiling", async () => {
+  it("honors configured timeoutMs values above the former 60 000 ms ceiling plus setup grace", async () => {
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: 90_000,
@@ -2279,10 +2285,10 @@ describe("active-memory plugin", () => {
     );
 
     const passedTimeoutMs = runEmbeddedPiAgent.mock.calls.at(-1)?.[0]?.timeoutMs;
-    expect(passedTimeoutMs).toBe(90_000);
+    expect(passedTimeoutMs).toBe(120_000);
   });
 
-  it("clamps timeoutMs above the 120 000 ms ceiling to the ceiling", async () => {
+  it("clamps configured timeoutMs above the 120 000 ms ceiling before adding setup grace", async () => {
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: 200_000,
@@ -2301,7 +2307,7 @@ describe("active-memory plugin", () => {
     );
 
     const passedTimeoutMs = runEmbeddedPiAgent.mock.calls.at(-1)?.[0]?.timeoutMs;
-    expect(passedTimeoutMs).toBe(120_000);
+    expect(passedTimeoutMs).toBe(150_000);
   });
 
   it("sanitizes active-memory log fields onto a single line", async () => {
