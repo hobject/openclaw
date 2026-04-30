@@ -23,6 +23,12 @@ export {
 } from "./src/accounts.js";
 export { tryHandleDiscordMessageActionGuildAdmin } from "./src/actions/handle-action.guild-admin.js";
 export { buildDiscordComponentMessage } from "./src/components.js";
+type DiscordMessageActionHandler =
+  typeof import("./src/channel-actions.runtime.js").handleDiscordMessageAction;
+
+// Deprecated compatibility surface for existing @openclaw/discord/api.js consumers.
+export const handleDiscordMessageAction: DiscordMessageActionHandler = async (...args) =>
+  (await import("./src/channel-actions.runtime.js")).handleDiscordMessageAction(...args);
 export {
   listDiscordDirectoryGroupsFromConfig,
   listDiscordDirectoryPeersFromConfig,
@@ -39,15 +45,6 @@ export {
 export { resolveOpenProviderRuntimeGroupPolicy as resolveDiscordRuntimeGroupPolicy } from "openclaw/plugin-sdk/runtime-group-policy";
 export { collectDiscordStatusIssues } from "./src/status-issues.js";
 
-// Deprecated compatibility surface for existing @openclaw/discord/api.js consumers.
-type HandleDiscordMessageAction =
-  typeof import("./src/actions/handle-action.js").handleDiscordMessageAction;
-
-export const handleDiscordMessageAction: HandleDiscordMessageAction = (async (...args) => {
-  const { handleDiscordMessageAction: run } = await import("./src/actions/handle-action.js");
-  return run(...args);
-}) as HandleDiscordMessageAction;
-
 export {
   buildDiscordComponentCustomId,
   buildDiscordComponentMessageFlags,
@@ -61,8 +58,10 @@ export {
   formatDiscordComponentEventText,
   parseDiscordComponentCustomId,
   parseDiscordComponentCustomIdForInteraction,
+  parseDiscordComponentCustomIdForInteraction as parseDiscordComponentCustomIdForCarbon,
   parseDiscordModalCustomId,
   parseDiscordModalCustomIdForInteraction,
+  parseDiscordModalCustomIdForInteraction as parseDiscordModalCustomIdForCarbon,
   readDiscordComponentSpec,
   resolveDiscordComponentAttachmentName,
   type ComponentData,
@@ -82,10 +81,6 @@ export {
   type DiscordModalFieldSpec,
   type DiscordModalSpec,
 } from "./src/components.js";
-export {
-  parseDiscordComponentCustomIdForInteraction as parseDiscordComponentCustomIdForCarbon,
-  parseDiscordModalCustomIdForInteraction as parseDiscordModalCustomIdForCarbon,
-} from "./src/component-custom-id.js";
 export {
   getDiscordExecApprovalApprovers,
   isDiscordExecApprovalApprover,
