@@ -374,6 +374,51 @@ describe("capability cli", () => {
     expect(payload.some((entry) => entry.id === "image.describe")).toBe(true);
   });
 
+  it("loads the catalog read-only for infer model list (#74986)", async () => {
+    mocks.loadModelCatalog.mockResolvedValueOnce([
+      { id: "gpt-5.4", provider: "openai", name: "GPT-5.4" },
+    ] as never);
+
+    await runRegisteredCli({
+      register: registerCapabilityCli as (program: Command) => void,
+      argv: ["capability", "model", "list", "--json"],
+    });
+
+    expect(mocks.loadModelCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ readOnly: true }),
+    );
+  });
+
+  it("loads the catalog read-only for infer model inspect (#74986)", async () => {
+    mocks.loadModelCatalog.mockResolvedValueOnce([
+      { id: "gpt-5.4", provider: "openai", name: "GPT-5.4" },
+    ] as never);
+
+    await runRegisteredCli({
+      register: registerCapabilityCli as (program: Command) => void,
+      argv: ["capability", "model", "inspect", "--model", "openai/gpt-5.4", "--json"],
+    });
+
+    expect(mocks.loadModelCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ readOnly: true }),
+    );
+  });
+
+  it("loads the catalog read-only for infer model providers (#74986)", async () => {
+    mocks.loadModelCatalog.mockResolvedValueOnce([
+      { id: "gpt-5.4", provider: "openai", name: "GPT-5.4" },
+    ] as never);
+
+    await runRegisteredCli({
+      register: registerCapabilityCli as (program: Command) => void,
+      argv: ["capability", "model", "providers", "--json"],
+    });
+
+    expect(mocks.loadModelCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ readOnly: true }),
+    );
+  });
+
   it("defaults model run to local transport", async () => {
     await runRegisteredCli({
       register: registerCapabilityCli as (program: Command) => void,
