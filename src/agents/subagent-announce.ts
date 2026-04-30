@@ -17,6 +17,7 @@ import {
 import { formatAgentInternalEventsForPrompt, type AgentInternalEvent } from "./internal-events.js";
 import {
   deliverSubagentAnnouncement,
+  isTransientAnnounceDeliveryError,
   loadRequesterSessionEntry,
   loadSessionEntryByKey,
   runAnnounceDeliveryWithRetry,
@@ -153,6 +154,37 @@ function stripAndClassifyReply(text: string): string | null {
     return null;
   }
   return result;
+}
+
+const SUBAGENT_ANNOUNCE_SESSION_FINALIZE_TIMEOUT_MS = 20_000;
+
+async function callGatewayForAnnounceFinalize(params: {
+  method: "sessions.patch" | "sessions.delete";
+  params: Record<string, unknown>;
+  signal?: AbortSignal;
+}): Promise<void> {
+  try {
+    await subagentAnnounceDeps.callGateway({
+      method: params.method,
+      params: params.params,
+      timeoutMs: SUBAGENT_ANNOUNCE_SESSION_FINALIZE_TIMEOUT_MS,
+    });
+    return;
+  } catch (error) {
+    if (!isTransientAnnounceDeliveryError(error)) {
+      throw error;
+    }
+    await runAnnounceDeliveryWithRetry({
+      operation: `${params.method} finalize`,
+      signal: params.signal,
+      run: async () =>
+        await subagentAnnounceDeps.callGateway({
+          method: params.method,
+          params: params.params,
+          timeoutMs: SUBAGENT_ANNOUNCE_SESSION_FINALIZE_TIMEOUT_MS,
+        }),
+    });
+  }
 }
 
 async function wakeSubagentRunAfterDescendants(params: {
@@ -578,10 +610,10 @@ export async function runSubagentAnnounceFlow(params: {
     // Patch label after all writes complete
     if (params.label) {
       try {
-        await subagentAnnounceDeps.callGateway({
+        await callGatewayForAnnounceFinalize({
           method: "sessions.patch",
           params: { key: params.childSessionKey, label: params.label },
-          timeoutMs: 10_000,
+          signal: params.signal,
         });
       } catch {
         // Best-effort
@@ -589,14 +621,14 @@ export async function runSubagentAnnounceFlow(params: {
     }
     if (shouldDeleteChildSession) {
       try {
-        await subagentAnnounceDeps.callGateway({
+        await callGatewayForAnnounceFinalize({
           method: "sessions.delete",
           params: {
             key: params.childSessionKey,
             deleteTranscript: true,
             emitLifecycleHooks: params.spawnMode === "session",
           },
-          timeoutMs: 10_000,
+          signal: params.signal,
         });
       } catch {
         // ignore
