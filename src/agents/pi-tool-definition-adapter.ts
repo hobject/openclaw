@@ -57,10 +57,15 @@ function isLegacyToolExecuteArgs(args: ToolExecuteArgsAny): args is ToolExecuteA
 function describeToolExecutionError(err: unknown): {
   message: string;
   stack?: string;
+  retryable?: boolean;
 } {
   if (err instanceof Error) {
     const message = err.message?.trim() ? err.message : String(err);
-    return { message, stack: err.stack };
+    const retryable =
+      err && typeof err === "object" && "retryable" in err
+        ? Boolean((err as { retryable?: unknown }).retryable)
+        : undefined;
+    return { message, stack: err.stack, retryable };
   }
   return { message: String(err) };
 }
@@ -139,11 +144,13 @@ function normalizeToolExecutionResult(params: {
 function buildToolExecutionErrorResult(params: {
   toolName: string;
   message: string;
+  retryable?: boolean;
 }): AgentToolResult<unknown> {
   return jsonResult({
     status: "error",
     tool: params.toolName,
     error: params.message,
+    retryable: params.retryable,
   });
 }
 
@@ -282,6 +289,7 @@ export function toToolDefinitions(tools: AnyAgentTool[]): ToolDefinition[] {
           return buildToolExecutionErrorResult({
             toolName: normalizedName,
             message: described.message,
+            retryable: described.retryable,
           });
         }
       },
