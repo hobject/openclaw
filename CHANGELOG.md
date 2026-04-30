@@ -40,6 +40,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Control UI/chat: render tool input/output in the side panel as expanded code blocks (with pretty-printed JSON, explicit empty states, and a View Raw Text fallback) instead of the markdown sidebar that was collapsing fenced JSON payloads into an empty `JSON · N lines` toggle, and route the collapsed tool-card summary click straight to the side panel for non-canvas tools so chat history is no longer flooded with raw tool input/output. Thanks @rrajp.
 - CLI/agents/status: keep `openclaw agents`, text `agents list`, and plain text `status` on read-only metadata paths so human output no longer preloads plugin runtimes or live channel scans before printing. Fixes #74195. Thanks @NianJiuZst.
 - Media: treat legacy Word/OLE attachments with `application/msword` or `application/x-cfb` MIME as binary so printable-looking `.doc` files are not embedded into prompts as text. Fixes #54176; carries forward #54380. Thanks @andyliu.
 - Config: accept documented `browser.tabCleanup` keys in strict root config validation, so configured tab cleanup no longer fails before runtime reads it. Fixes #74577. Thanks @lonexreb and @ezdlp.
