@@ -487,6 +487,7 @@ export async function startGatewayServer(
     enqueueSystemEvent(`[${code}] ${message}`, {
       sessionKey: resolveMainSessionKey(cfg),
       contextKey: code,
+      trusted: false,
     });
   };
   const activateRuntimeSecrets = createRuntimeSecretsActivator({
@@ -1024,6 +1025,7 @@ export async function startGatewayServer(
         sessionMessageSubscribers.unsubscribeAll(connId);
       },
       getSessionEventSubscriberConnIds: sessionEventSubscribers.getAll,
+      getSessionMessageSubscriberConnIds: sessionMessageSubscribers.get,
       registerToolEventRecipient: toolEventRecipients.add,
       dedupe,
       wizardSessions,
