@@ -37,6 +37,7 @@ resources.
 | `Run.cancel()`            | Ready   | Calls `sessions.abort` by run id, with session key when available.           |
 | `oc.sessions`             | Ready   | Creates, resolves, sends to, patches, compacts, and gets session handles.    |
 | `Session.send()`          | Ready   | Calls `sessions.send` and returns a `Run`.                                   |
+| `oc.tasks`                | Ready   | Lists, reads, and cancels Gateway task ledger entries.                       |
 | `oc.models`               | Ready   | Calls `models.list` and the current `models.authStatus` status RPC.          |
 | `oc.tools`                | Partial | Lists tool catalog and effective tools; direct tool invocation is not wired. |
 | `oc.approvals`            | Ready   | Lists and resolves exec approvals through Gateway approval RPCs.             |
@@ -47,7 +48,9 @@ The SDK also exports the core types used by those surfaces:
 `AgentRunParams`, `RunResult`, `RunStatus`, `OpenClawEvent`,
 `OpenClawEventType`, `GatewayEvent`, `OpenClawTransport`,
 `GatewayRequestOptions`, `SessionCreateParams`, `SessionSendParams`,
-`RuntimeSelection`, `EnvironmentSelection`, `WorkspaceSelection`,
+`TaskSummary`, `TaskStatus`, `TasksListParams`, `TasksListResult`,
+`TasksGetResult`, `TasksCancelResult`, `RuntimeSelection`,
+`EnvironmentSelection`, `WorkspaceSelection`,
 `ApprovalMode`, and related result types.
 
 ## Connect To A Gateway
@@ -227,6 +230,14 @@ const approvals = await oc.approvals.list();
 await oc.approvals.respond("approval-id", { decision: "approve" });
 ```
 
+Task helpers use the durable task ledger that also backs `openclaw tasks`:
+
+```typescript
+const tasks = await oc.tasks.list({ status: "running", sessionKey: "main" });
+const task = await oc.tasks.get(tasks.tasks[0].id);
+await oc.tasks.cancel(task.task.id, { reason: "user stopped task" });
+```
+
 ## Explicitly Unsupported Today
 
 The SDK includes names for the product model we want, but it does not silently
@@ -234,10 +245,6 @@ pretend Gateway RPCs exist. These calls currently throw explicit unsupported
 errors:
 
 ```typescript
-await oc.tasks.list();
-await oc.tasks.get("task-id");
-await oc.tasks.cancel("task-id");
-
 await oc.tools.invoke("tool-name", {});
 
 await oc.artifacts.list();

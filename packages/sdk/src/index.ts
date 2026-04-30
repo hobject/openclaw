@@ -38,5 +38,11 @@ export type {
   SessionCreateParams,
   SessionSendParams,
   SessionTarget,
+  TaskStatus,
+  TaskSummary,
+  TasksCancelResult,
+  TasksGetResult,
+  TasksListParams,
+  TasksListResult,
   WorkspaceSelection,
 } from "./types.js";
